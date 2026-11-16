@@ -55,6 +55,19 @@ a:focus-visible { outline: 2px solid var(--ring); outline-offset: 5px; border-ra
 .auth-input { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 1px solid var(--input); border-radius: 6px; padding: 8px 12px; background: var(--background); color: var(--foreground); }
 .auth-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .auth-input:disabled { opacity: 0.6; }
+.workspace-page { max-width: 1280px; margin: 0 auto; padding: 32px 16px; display: flex; flex-direction: column; gap: 24px; }
+.page-title { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; }
+.eyebrow { margin-bottom: 12px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--primary); }
+.page-description { margin-top: 12px; max-width: 720px; font-size: 14px; line-height: 1.7; color: var(--muted-foreground); }
+.form-label { font-size: 14px; font-weight: 500; min-width: 0; }
+fieldset { min-inline-size: 0; }
+.table-region { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.table-region table { width: 100%; min-width: 640px; text-align: left; font-size: 13px; }
+.table-region th { padding: 16px; color: var(--muted-foreground); font-weight: 500; }
+.table-region td { padding: 16px; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; max-width: 360px; }
+input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); }
+input:focus-visible, select:focus-visible, summary:focus-visible, [tabindex="0"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+@media (min-width: 640px) { .workspace-page { padding: 40px 32px; } }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

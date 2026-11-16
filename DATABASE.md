@@ -2,6 +2,8 @@
 
 Status: revised initial data plan, 2026-11-16. [ARCHITECTURE.md](ARCHITECTURE.md) defines runtime behavior; [PRD.md](PRD.md) defines acceptance criteria.
 
+Phase 4 current schema: ApiRoute and ApiKey added by 20261116000200_routes_and_keys. User/Session remain unchanged. Route path (varchar 200) is an approved service path inside the immutable planned UUID namespace. A SQL partial unique index enforces (owner_id,path) where archived_at IS NULL, including disabled routes; archived paths can be reused with a new ID. The SQL migration adds path/name/method/bounds/archive checks and composite key/route ownership FK. Prisma's generated schema SQL was compared with the manual migration; the SQL file deliberately adds stricter checks and partial uniqueness. No UpstreamService table/synchronization or quotas are required in this reduced phase. Keys store only SHA-256 hashes/prefixes, names, expiry and revocation. Safe reads omit owner/hash. Archive and issuance use the same owned row lock; archive updates route plus keys transactionally. Expired/revoked/archived history is retained; no reset/cleanup job. Migration execution evidence is in TASKS.md. Automated tests never use the development DATABASE_URL; optional real tests require an explicitly named isolated test DB and random test schema.
+
 Phase 3 checkpoint: existing User/Session schema and baseline migration are reused unchanged on Neon. Auth handlers now persist versioned scrypt password hashes and SHA-256 session-token digests, with 24-hour expiry and owner-scoped revocation. No migration, cloud test-account insertion, database reset, or destructive cleanup was run in this phase. Expired/revoked rows remain until separately authorized cleanup. Automated auth lifecycle tests use isolated store doubles; the real service check only reads the migrated User table. Upstash auth guards use digest keys per scope and atomic Lua increment/expiry; test counters use a separate unique expiring namespace and targeted deletion. This checkpoint supersedes the older statement that auth handlers arrive next.
 
 ## Reduced initial scope
@@ -138,6 +140,7 @@ This table is a synchronized catalog projection, not a user-editable URL registr
 | ownerId | uuid, FK users.id, not null | Sole owner |
 | upstreamServiceId | varchar(64), FK upstream_services.id, not null | Approved destination |
 | name | varchar(80), not null | Human label; need not be globally unique |
+| path | varchar(200), not null | Approved service path; plain segments; unique per owner among non-archived routes |
 | description | varchar(240), nullable | Optional context |
 | methods | text[], not null | Nonempty unique subset of approved methods |
 | rateLimitPerMinute | integer, default 60, CHECK 1–120 | Per-key limit inherited by every key on this route |

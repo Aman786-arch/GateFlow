@@ -1,8 +1,8 @@
 # GateFlow — Product requirements
 
-Status: Phase 3 authentication implemented; verification details and limitations in [TASKS.md](TASKS.md). Revised 2026-11-16.
+Status: Phase 4 route/key management implemented; verification details and limitations in [TASKS.md](TASKS.md). Revised 2026-11-16.
 
-Current assignment supersedes the earlier foundation-only scope: implement authentication/authorization and stop. AUTH-01–03 have automated HTTP coverage with isolated persistence doubles; live cloud auth lifecycle and browser/device review remain manual. Ownership currently covers session-derived current-user access and owner-scoped session revocation. Full OWN-01 resource cases await route/key/log features. No gateway, key management, or analytics is included.
+Current assignment: route and API-key management only, preserving the user-verified Phase 3 auth journey. Routes select a trusted service ID and approved service path, methods, rate limit, timeout, and enabled state. Keep the UUID namespace /gateway/{routeId}; configured paths are not public aliases. Duplicate non-archived paths are rejected per owner, including disabled routes. Delete archives and revokes route keys atomically, retaining history. Keys are route-bound, hashed, reveal once, expiring, and revocable. OWN-01 route/key HTTP cases are covered with isolated stores; real SQL/locking checks require a separately named test database. No reverse proxy or analytics is included, and no claim is made that saved keys/limits enforce gateway traffic yet. Browser/device checks remain manual.
 
 ## Approved initial scope (supersedes the expanded plan below)
 
@@ -10,7 +10,7 @@ Target: 8–12 focused hours for the entire portfolio MVP, with no completion gu
 
 Defer HEALTH-01, advanced/p95 analytics, durable/batched telemetry, automatic retention jobs, transaction-based resource quotas, and production/hosting infrastructure. LOG-02 becomes a simple bounded-time insert with visible recording failures; no five-second batching promise. ANALYTICS requires counts, mean duration, and error rate from real records; advanced charts/time buckets are optional. Retention is manual for the local MVP; never label it automatic or claim a seven-day storage guarantee. Basic dependency liveness/readiness is part of the foundation, distinct from deferred scheduled upstream monitoring.
 
-The current assignment adds authentication to the verified foundation. The expanded gateway journeys remain guidance for subsequent features; deferred items and older 80–130 hour estimates below are not initial release gates. No paid/public deployment or system installation is authorized.
+The current assignment adds route/key management to the verified authentication foundation. Expanded gateway journeys remain guidance for later features; deferred items and older 80–130 hour estimates below are not initial release gates. No paid/public deployment or system installation is authorized.
 
 Related documents: [architecture](ARCHITECTURE.md), [data model](DATABASE.md), [design system](DESIGN.md), [agent instructions](AGENTS.md), [implementation roadmap](TASKS.md).
 

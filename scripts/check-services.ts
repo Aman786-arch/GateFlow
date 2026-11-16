@@ -13,7 +13,13 @@ const key = `gf:foundation-check:${randomUUID()}`;
 try {
   const results = await Promise.allSettled([
     // Fails if PostgreSQL is absent OR migrations have not been applied.
-    database.user.count(),
+    (async () => {
+      await database.user.count();
+      await database.apiRoute.count();
+      await database.apiKey.count();
+      const indexes = await database.$queryRaw<{ indexname: string }[]>`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname IN ('api_routes_owner_path_active_key', 'api_keys_id_route_id_owner_id_key')`;
+      if (indexes.length !== 2) throw new Error("Required management indexes are missing");
+    })(),
     (async () => {
       await Promise.race([
         redis.connect(),
@@ -33,7 +39,7 @@ try {
       } finally { await redis.del(authKey); }
     })(),
   ]);
-  const labels = ["PostgreSQL connection and migrated User table (read-only)", "real Redis Lua increment/expiry and concurrent auth guard (5 of 12 admitted)"];
+  const labels = ["PostgreSQL migrated User/ApiRoute/ApiKey tables and management indexes (read-only)", "real Redis Lua increment/expiry and concurrent auth guard (5 of 12 admitted)"];
   results.forEach((result, index) => {
     console.info(`${result.status === "fulfilled" ? "PASS" : "FAIL"} ${labels[index]}.`);
   });

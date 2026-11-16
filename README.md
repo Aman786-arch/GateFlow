@@ -1,12 +1,79 @@
-﻿# GateFlow
+# GateFlow
 
-An educational API gateway portfolio project. **Current delivery: Phase 3 — Authentication and Authorization.** Registration, login, logout, expiring sessions, and a protected dashboard work. Routes, API keys, reverse proxying, and analytics remain deferred; no traffic is fabricated. This is not a production-ready service.
+An educational API gateway portfolio project. **Current delivery: Phase 4 — API Key and Route Management.** Authentication, protected Routes/API Keys pages, route configuration, and route-bound key issuance/revocation work. Reverse proxying and analytics remain deferred; no traffic is fabricated. This is not a production-ready service.
 
 ## Development setup: Neon + Upstash, without Docker
 
-This machine uses Node 22.17.0, npm 11.4.2, PostgreSQL on Neon, and TCP/TLS Redis on Upstash. Docker is unavailable because hardware virtualization is disabled and BIOS is password protected. Neither Docker nor WSL is required. The existing auth foundation migration is already applied (user-verified checkpoint `034be60`). No schema changes or migrations are introduced by this phase.
+This machine uses Node 22.17.0, npm 11.4.2, PostgreSQL on Neon, and TCP/TLS Redis on Upstash. Docker is unavailable because hardware virtualization is disabled and BIOS is password protected. Neither Docker nor WSL is required. The existing auth foundation migration is already applied (user-verified checkpoint `034be60`). Phase 4 adds the additive routes_and_keys migration; see the migration instructions below.
 
 Keep the existing root `.env`. Do not copy `.env.example` over it. `DATABASE_URL` and `REDIS_URL` hold private connection strings; the Upstash connection uses `rediss://`, not its REST URL/token. Never disable TLS verification. This phase does not change cloud credentials, provision resources, or write test accounts to Neon.
+
+## Phase 4: routes and API keys
+
+Routes have a name, trusted service ID, service path, explicit HTTP methods, rate limit (1–120 requests/key/minute), timeout (1000–10000ms), and enabled state. These are saved configurations; the gateway engine does not run yet. The existing UUID namespace `/gateway/{routeId}` is preserved for the next phase. `path` is the selected path within the trusted service, rather than a public alias that competes with another account. Paths are case-sensitive plain segments with no query, fragment, percent escapes, dot segments, backslash, or trailing slash. Each active path is unique per owner, regardless of methods/service; disabled routes still reserve it. Other owners can use the same path safely. Nested paths do not conflict because route IDs will distinguish namespaces.
+
+The operator-owned catalog is `apps/api/src/config/trusted-services.ts`. Initially it exposes only `sample-catalog`, GET/HEAD, and `/products`, `/health`, the documented `/status/{code}` values, and `/delay/{0–10000}`. The server-only target is exactly the sample's configured loopback address/port (`SAMPLE_PORT`, default 4100). Browsers receive safe labels/method/path guidance, never the address. No URL can be submitted through these APIs. No outbound connection is attempted; connection-time DNS/address validation, redirect/header policies, key admission, and actual rate-limit enforcement belong to the next gateway phase. Configuration validation alone is not a complete SSRF defense for a running proxy.
+
+API keys contain a recognizable prefix and 32 cryptographically random bytes. The creation response alone returns the full key. PostgreSQL stores its SHA-256 digest and a short identifying prefix, name, route binding, expiry, and revocation timestamp. Keys expire after 1–90 days (default 30). Lists and revoke responses project safe metadata explicitly; raw secrets/hashes are absent. Key creation accepts only name and expiry, never caller-supplied key material or owner IDs. Browser state is ephemeral: closing the reveal, hiding the tab, navigation, session failure, or logout clears the secret. Copy uses the system clipboard; clearing component state does not erase a key the user copied elsewhere. If a create response is lost, refresh, revoke the unrecoverable key, and create another; mutations are never automatically retried.
+
+Every operation requires the existing management session, Redis management guard, and unsafe-request protections. A foreign or missing ID returns the same 404. Revocation is idempotent. Delete means **archive**, with disabled state and all key revocations committed in one transaction. Archived rows and revoked key metadata are retained; archiving frees the configured path. Archive and issuance lock the same owned route row, preventing a concurrent issue from leaving a live key on an archived route. Ordinary editing preserves route IDs and key bindings. Disabling preserves keys; issuing to a disabled but unarchived route is allowed for configuration. Counts/quotas remain deferred. Lists are bounded to 50 records with UUID cursors and Load more controls, including route choices on the key page. Key status is labelled with the last successful refresh time.
+
+### Migration and local use
+
+The new file is `apps/api/prisma/migrations/20261116000200_routes_and_keys/migration.sql`. It creates only `api_routes`, `api_keys`, indexes, checks, and ownership foreign keys. It does not alter/delete users, sessions, or existing data. Custom SQL adds a partial unique active-path index and stricter checks beyond Prisma's declarative schema; keep those in future versioned migrations, never use db push to replace them.
+
+```powershell
+# Uses the existing private development DATABASE_URL; never overwrite .env.
+npm.cmd run db:generate
+npm.cmd run db:validate
+npm.cmd run db:migrate:deploy
+npm.cmd run dev
+```
+
+Migrate deploy is repeatable and applies only pending migrations. **The Phase 4 migration was applied successfully to the existing development Neon database in this task.** Read-only checks confirmed the new tables and required indexes. Other checkouts/databases must run the command. Do not use migrate reset, drop a database, or run a shadow-database development migration against Neon. If tables are absent, the UI reports MANAGEMENT_UNAVAILABLE (503); first confirm the intended development database and run deploy. Auth/status remain independently available.
+
+### Management API
+
+All endpoints below are under `/api/v1`, authenticated and no-store. Mutations use JSON, the exact Origin, and `X-GateFlow-Request: 1`; archive/revoke send `{}`. Bodies reject unknown fields and IDs must be UUIDs.
+
+| Method / path | Behavior |
+| --- | --- |
+| GET /upstreams | Safe configured service guidance |
+| GET /routes?after=UUID | Up to 50 owned non-archived routes, plus meta.nextCursor |
+| POST /routes | Create validated route; 201 safe route |
+| GET /routes/:id | Read one owned route |
+| PATCH /routes/:id | Edit one or more allowed configuration fields; empty patches rejected |
+| DELETE /routes/:id | Archive and revoke route keys atomically; 204 |
+| GET /api-keys?after=UUID&routeId=UUID | Safe owned metadata; route filter optional, archived keys retained in unfiltered view |
+| POST /routes/:id/api-keys | Issue key; 201 `{data:{key,plaintext}}`, one-time secret |
+| POST /api-keys/:id/revoke | Idempotent permanent revocation; safe key metadata |
+
+Expected errors: 400 invalid input/catalog policy, 401 unauthenticated, 403 request protection, 404 foreign/missing/archived route, 409 duplicate active path, 429 management abuse guard, 503 database/migration failure. Failed saves preserve non-secret form values. A network timeout does not prove a mutation was rolled back; refresh before retrying.
+
+### Phase 4 verification and manual steps
+
+`npm.cmd test` adds isolated HTTP tests for two-user ownership, all resource operations, key randomness/hash-only persistence, revocation/expiry validation, route/path/method/bounds validation, archive behavior, pagination, request protections, and sentinel logging. These tests use per-test persistence doubles, never Neon.
+
+`management-postgres.test.ts` is a separate opt-in integration suite. It never loads `.env` or reads `DATABASE_URL`. It requires `TEST_DATABASE_URL` pointing to an existing disposable database named `gateflow_test` or `gateflow_test_<suffix>`; other names are refused before connection. The suite creates a random `gf_test_*` schema, applies both migration SQL files there, checks real constraints/Prisma store ownership and archive-versus-issue locking, then drops only its own schema. With no test URL it is explicitly skipped, not reported as a database pass. Supply that variable privately in the shell, then run:
+
+```powershell
+npm.cmd exec -- vitest run apps/api/tests/management-postgres.test.ts
+```
+
+Do not point it at the development Neon database or provision a service just to bypass isolation. Final command results and unrun checks are recorded in TASKS.md.
+
+1. Apply the migration as above, run `npm.cmd run dev`, sign in, and open **Routes** in the sidebar. With no saved routes, expect an honest empty table and a functional creation form.
+2. Create `Catalog`, service `Sample catalog`, path `/products`, GET, limit 5/minute, timeout 5000ms, enabled. Expect a success message and persisted row. Reload and confirm the values remain.
+3. Try a second `/products` route in the same account: expect 409 conflict. Try a URL, `/products/`, `/admin`, empty methods, limit 0/121, or an unsupported method via the API: expect 400. The sample service cannot be changed to an arbitrary destination.
+4. Edit the name/limit, save, then Disable and Enable. Expect real persisted changes with the same route ID. Cancel edit should leave the record unchanged.
+5. Open the route's **Keys** link. Name a key and choose 1–90 days. Create it: expect one reveal dialog. Copy it once and store it privately; do not screenshot or log it. Close the dialog, refresh, or hide the tab: the full secret must disappear. Lists show only the prefix and safe metadata. Never paste a key into a URL or browser storage.
+6. Create another key, close its reveal, and revoke it using the confirmation dialog. Cancel should preserve it; confirm changes its status to Revoked after persistence. The API can safely repeat revocation. If copying is blocked, expect clear fallback guidance to select/copy the reveal manually.
+7. Generate a key, then archive its route after reading the named confirmation. Expect the route to disappear, its keys to show Revoked/Archived route in the unfiltered API Keys view, and creation/editing of the old route ID to return 404. Create a new `/products` route: it receives a different UUID and no inherited keys.
+8. Use a second browser/private session for another account. Its lists must omit the first account's routes/keys. It can create its own `/products`. Requests using the first account's route/key IDs must return 404 for detail, edit, archive, issuance, filtered keys, and revocation. Automated tests cover the full matrix without writing cloud test accounts.
+9. Stop the backend: Refresh/save should show recoverable errors with non-secret inputs preserved. Restart, refresh before retrying, and inspect actual persisted state. Do not disrupt the hosted services intentionally. An interrupted key creation can persist a key whose secret was never received; revoke it before replacement.
+10. Test at 360/768/1440px and 200% zoom. Use the mobile Workspace menu; tab through labels, method checkboxes, table actions, modal controls, and logout. Verify focus enters confirmations, stays inside, Escape/Close cancels, focus returns to the trigger, and tables scroll within their labelled region. Check console/hydration, contrast, reduced motion, pending states, and clipboard denial. These browser checks remain unexecuted unless specifically recorded in TASKS.md.
+
+Study: cryptographic randomness versus password KDFs; one-way token hashing; owner-scoped queries; composite foreign keys; partial unique indexes; transactions/row locks; soft deletion; ephemeral browser state. Remaining limitations include the unimplemented gateway engine, deferred quotas/automatic cleanup, and any unrun integration/browser checks. Stop after management; no commit or deployment is automatic.
 
 From the repository root in PowerShell:
 
@@ -39,7 +106,7 @@ Login issues a random 32-byte token in an HttpOnly, SameSite=Lax, host-only cook
 
 Atomic Redis Lua guards count credential attempts per socket IP (20/15 minutes) and canonical account email (10/15 minutes). A separate management guard permits 300/minute per socket IP. Counters expire; Redis keys contain digests instead of raw emails/IPs. A 429 includes Retry-After. Limits count successful attempts too and are not reset by login. Redis failures fail closed with 503; database authentication errors also return sanitized 503 responses. No process-local fallback exists. Forwarded IP headers are ignored; a future ingress must define an explicit trusted-proxy policy. Server-rendered dashboard checks share the local Next server's IP allowance, a known limitation of this single-host setup.
 
-The dashboard layout checks the session on the server without caching user data. A focused client boundary rechecks on focus, visibility changes, and every visible minute, hides children when verification fails, and redirects expired sessions to login. Account changes in another tab reload the workspace. Express independently protects management resource paths. `/auth/me` derives identity from the session, and logout combines session ID with authenticated owner ID. Routes/keys do not exist yet, so their ownership enforcement and full OWN-01 matrix remain next-phase work.
+The dashboard layout checks the session on the server without caching user data. A focused client boundary rechecks on focus, visibility changes, and every visible minute, hides children when verification fails, and redirects expired sessions to login. Account changes in another tab reload the workspace. Express independently protects management resource paths. `/auth/me` derives identity from the session, and logout combines session ID with authenticated owner ID. Routes and keys now scope every operation to the authenticated owner. OWN-01 cases for future logs/analytics/tester remain deferred.
 
 The status panel continues to query real dependency readiness; no analytics or gateway endpoints were added. `/api/v1/status`, `/healthz/live`, and `/healthz/ready` remain public and return no credentials. Logs retain only allowlisted request metadata, never raw errors, passwords, cookies, emails, paths, or query values.
 
@@ -78,7 +145,7 @@ npm.cmd run test:services
 
 The normal tests use per-test store doubles and injected guard decisions for HTTP behavior. They exercise actual scrypt, cookies, Origin/header checks, two-user session isolation, rotation, expiry/revocation, safe failures, and sentinel-secret log exclusion. They never load `.env` or connect to the cloud database. They do not prove live PostgreSQL auth persistence or browser behavior.
 
-`test:services` loads the existing cloud configuration, reads the migrated User table, and runs real Redis Lua with a unique expiring namespace. It concurrently submits 12 admissions against a limit of 5, checks the expiry, and deletes only its own key. It never creates accounts, resets data, or flushes Redis. No migration is run by this check.
+`test:services` loads the existing cloud configuration, reads the migrated User/ApiRoute/ApiKey tables and required management indexes, and runs real Redis Lua with a unique expiring namespace. It concurrently submits 12 admissions against a limit of 5, checks the expiry, and deletes only its own key. It never creates accounts, routes, or keys, resets data, or flushes Redis. No migration is run by this check.
 
 Final run results are recorded in TASKS.md. Initial auth runs hit the old five-second timeout during real KDF work under host load. The real-KDF auth tests now allow 15 seconds without weakening hashing or assertions. The initial service-check launch failed in Node startup with an OS user-lookup ENOMEM error inside the sandbox; the same command passed outside the sandbox. This is separate from service connectivity. Subsequent run outcomes supersede these initial failures.
 
@@ -88,11 +155,11 @@ For compiled local API smoke testing, run `npm.cmd run start -w @gateflow/api` a
 
 1. Run `npm.cmd run test:services`, then `npm.cmd run dev`. Visit http://localhost:3000/overview in a private window. Expect `/login`, with no dashboard identity displayed.
 2. Open `/register`. Submit an invalid email or short password: expect browser/inline validation. Register an email you control with a unique 12–128-character password: expect Account created. This intentionally creates a real development account; automated tests do not.
-3. Enter the password again and sign in. Expect `/overview`, your canonical email, and live service cards. Reload: the session persists. Refresh status: actual service checks update. No traffic charts or route/key actions should appear.
+3. Enter the password again and sign in. Expect `/overview`, your canonical email, and live service cards. Reload: the session persists. Refresh status: actual service checks update. No traffic charts should appear; Routes and API Keys are available in the sidebar.
 4. In browser DevTools Network inspect `/api/v1/auth/me`: expect 200 with only user ID/email and no-store. Inspect the cookie locally: HttpOnly, SameSite=Lax, Path=/, no Domain. Local HTTP cookie lacks Secure; production requires it. Do not copy the value into logs or screenshots. Confirm localStorage/sessionStorage contain no auth token.
 5. Sign out. Expect `/login`. Go Back or reopen `/overview`: expect login/session verification, never a usable protected dashboard. GET `/api/v1/auth/me` now returns 401. Old-cookie replay, expiry, and server invalidation are covered automatically in isolated tests.
 6. Sign in with a wrong password and with an unknown valid email: both show the same generic error. Register the same canonical email again: expect duplicate-account feedback. Forms keep email and clear the password on server failure.
-7. In a separate private browser, create/sign in to a second account. Each browser must show its own identity; signing out of one must leave the other signed in. Full route/key ownership checks are deferred until those resources exist.
+7. In a separate private browser, create/sign in to a second account. Each browser must show its own identity; signing out of one must leave the other signed in. Routes and keys must remain isolated between the two accounts; follow the Phase 4 tests below.
 8. From the login page console, run `fetch('/api/v1/auth/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}).then(r => r.status).then(console.log)`. Expect 403 because the application header is missing. An unauthenticated direct GET to http://127.0.0.1:4000/api/v1/auth/me returns 401. Browser console may report the expected failed HTTP request.
 9. On a disposable test account, repeated validly shaped attempts eventually show 429 and Retry-After (10/account or 20/IP in 15 minutes). Wait for expiry; never flush shared Redis to clear it. Automated injected tests verify this without consuming development allowances.
 10. Stop the API while on a form: submission should show a recoverable connection error and keep email. On the dashboard, Refresh status reports unavailability; the next session check hides the workspace and offers retry. Restart and retry. Do not deliberately interrupt hosted Neon/Upstash; automated tests inject dependency failures.
@@ -115,4 +182,4 @@ For compiled local API smoke testing, run `npm.cmd run start -w @gateflow/api` a
 
 No recovery, MFA, email verification, password-change API, session cleanup job, or all-device logout exists. Expired/revoked sessions remain in the database; automated cleanup is deferred. Signup must remain disabled for a hosted demo unless separately reviewed. Full browser accessibility/responsiveness verification and live cloud auth lifecycle are separate from automated store-double tests. No production readiness or lossless security guarantee is claimed.
 
-Study: password KDF versus random-token hashing; cookies and server sessions; CSRF versus CORS; authentication versus ownership; Prisma unique constraints; Redis Lua atomicity; server/client component boundaries. Next task: owned route/key management, then the trusted gateway vertical slice, only when requested. No automatic commit or deployment.
+Study: password KDF versus random-token hashing; cookies and server sessions; CSRF versus CORS; authentication versus ownership; Prisma unique constraints; Redis Lua atomicity; server/client component boundaries. Next task: trusted gateway forwarding/admission, only when requested. No automatic commit or deployment.

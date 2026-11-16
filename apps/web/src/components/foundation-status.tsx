@@ -94,7 +94,7 @@ export function FoundationStatusPanel() {
       <Card className="p-5 sm:p-6">
         <span className="mb-5 inline-flex rounded-md border border-border bg-background p-2"><ShieldCheck className="size-5 text-primary" aria-hidden="true" /></span>
         <h2 className="font-semibold">Your protected workspace</h2>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">Authentication is connected. This workspace reports live service checks; route management and gateway traffic arrive in later phases.</p>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">Authentication, routes, and API keys are connected. This workspace reports live service checks. Gateway forwarding arrives in the next phase.</p>
         <p className="mt-5 flex items-center gap-2 text-xs text-muted-foreground"><Unplug className="size-3.5" aria-hidden="true" />No gateway endpoints are exposed yet.</p>
       </Card>
     </div>

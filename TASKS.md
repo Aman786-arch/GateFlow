@@ -1,6 +1,44 @@
 # GateFlow — Implementation roadmap
 
-Revised 2026-11-16. Current assignment: **Phase 3 — Authentication and Authorization**, using the user's current phase naming. Older numbered phases below are historical reference; their Phase 2 authentication maps to this task. The user's 8–12 focused-hour overall MVP target supersedes expanded estimates; it is not a completion guarantee. Stop after authentication; no commit, routes, keys, proxy, analytics, or deployment.
+Revised 2026-11-16. Current assignment: **Phase 4 — API Key and Route Management**, using the user's current phase naming. The older Phase 3 routes/keys reference below maps to this task; its Phase 4 proxy engine remains deferred. The user's 8–12 focused-hour overall MVP target supersedes expanded estimates; it is not a completion guarantee. Stop after management; no automatic commit, proxy, analytics, deployment, Docker/WSL, or .env changes.
+
+## Phase 4 implementation record (authoritative)
+
+Started at c1f3e43 on main with a clean working tree. The user confirmed Phase 3 registration/login, session persistence, protected dashboard access, invalid credentials, and logout manually. Preserve auth behavior, Neon PostgreSQL, Upstash Redis, and the existing private .env. No new dependencies are required.
+
+- [x] Shared strict runtime schemas and safe route/key/catalog DTOs.
+- [x] Server-only sample catalog; only operator-configured service IDs, supported methods, and approved paths accepted. No arbitrary URL endpoint or outgoing proxy request.
+- [x] Additive ApiRoute/ApiKey migration with checks, owner FK, composite key/route ownership FK, safe indexes, and partial unique (owner,path) for non-archived routes.
+- [x] Authenticated owner-scoped list/detail/create/edit/enable/disable/archive APIs and bounded cursor lists. Unknown/foreign resource IDs return 404.
+- [x] Route-bound random 32-byte API keys, SHA-256 digest-only storage, safe identifying prefix, 1–90-day expiry, create-only plaintext, safe lists, idempotent revocation.
+- [x] Route archive and key revocation in one transaction; issuance locks the same owned route row. Hard deletion and count quotas remain deferred.
+- [x] Shared sidebar with Routes/API Keys, mobile disclosure navigation, connected forms/tables, filtering/pagination, loading/empty/error/success states, native modal confirmations and one-time clipboard reveal.
+- [x] Secret cleanup on close/navigation/tab hiding/logout; no browser storage or raw key URLs/logging.
+- [x] Isolated two-user HTTP tests for all ownership operations, key hash-only persistence/reveal/revocation, route validation/conflicts, archive behavior, bounded lists, protection/error/redaction cases.
+- [x] Optional isolated PostgreSQL integration suite guards TEST_DATABASE_URL names, creates its own random schema, checks actual migrations/constraints/ownership and archive/issuance locking, then cleans only its schema. No test URL is configured, so its three tests are explicitly skipped.
+- [x] README migration/cloud setup, internals, exact manual tests, troubleshooting/study guidance; updated product/architecture/database/design decisions.
+- [ ] Browser interaction/keyboard/focus/clipboard/contrast/reduced-motion checks at 360/768/1440px and 200% zoom; not inferred from source/build checks.
+- [ ] Live route/key CRUD manual journey after migration. No test users/routes/keys are inserted into Neon by automated checks.
+
+Phase 4 execution evidence:
+
+| Executed command/check | Actual result |
+| --- | --- |
+| npm.cmd run lint | PASS, API/tests/scripts and web; no disabled rules |
+| npm.cmd run typecheck | PASS, all workspaces/tooling, including final repeat |
+| npm.cmd test | PASS: 43 tests; 3 PostgreSQL tests explicitly skipped (TEST_DATABASE_URL absent) |
+| npm.cmd run build | PASS: contracts, Prisma generation, compiled API/sample, Next production; /routes and /api-keys dynamic |
+| npm.cmd run db:validate | PASS |
+| npx.cmd prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script (apps/api) | PASS offline schema SQL generation; reviewed table/index/FK parity, with additional hand-written checks/partial index |
+| npm.cmd run db:migrate:deploy (outside sandbox) | PASS: applied only 20261116000200_routes_and_keys on existing development Neon; auth data unchanged |
+| npm.cmd run test:services (outside sandbox) | PASS: read-only User/ApiRoute/ApiKey and required indexes; isolated real Redis Lua exactly 5/12 admissions plus expiry |
+| Node dynamic imports of compiled app and management store | PASS: runtime ESM imports resolve |
+| Temporary production Next server + Node fetch smoke assertions | PASS: /overview, /routes, /api-keys return 307 to /login without a cookie; temporary server stopped |
+| git diff --check / local Markdown links | PASS after removing an extra README EOF blank line |
+
+Initial lint caught an unused parser parameter, render-time clock use, and synchronous state updates through a collection effect. Fixed the code (Promise completion callbacks and observed-refresh timestamps) without disabling rules. Existing pg TLS-mode future-semantics warning remains; .env and certificate verification are unchanged. The migration applied successfully, but real constraint-rejection/transaction-race integration tests remain skipped. No gateway request can yet authenticate a key or enforce the stored limits; those are next-phase requirements.
+
+Decision: configured path is a service path inside the existing UUID gateway namespace, not an account-global public alias. Active paths must be unique per owner even across method/service changes; disabled routes reserve paths, archive releases them. Nested paths are unambiguous because route IDs distinguish planned endpoints. No wildcard/query/encoded paths. Initial catalog contains only the controlled GET/HEAD sample service. Changing catalog code is an operator action; connection-time destination validation remains mandatory before a proxy exists. Native dialog/disclosure controls avoid a new dependency; desktop/mobile interaction still requires manual review. Lists are 50/page; complex quotas and catalog database synchronization remain deferred under the reduced scope.
 
 ## Phase 3 implementation record (authoritative)
 
@@ -15,7 +53,7 @@ Starting checkpoint verified: main at 034be60, clean working tree. User confirme
 - [x] Functional login/register forms, protected responsive shell, logout, registration success, loading/validation/error states, session rechecks, and unchanged real status functionality.
 - [x] Isolated auth tests without touching development account data; real Upstash Lua concurrency/expiry check under unique test keys.
 - [x] README cloud setup, internals, troubleshooting, limitations, and exact manual steps; architecture/product/data/design checkpoint notes updated.
-- [ ] Execute live cloud authentication lifecycle and browser review at 360/768/1440px, keyboard, zoom, contrast, reduced motion, and console/hydration checks. No browser automation tool is available; do not claim these passed.
+- [x] User manually verified cloud-backed auth journey (registration/login, persistence, protected access, invalid credentials, logout) before requesting Phase 4. Responsive/keyboard/contrast/device checks remain unverified.
 
 Final verification (2026-11-16):
 
@@ -39,12 +77,13 @@ Completion scope: implementation and automated checks can be verified separately
 | Phase | Target slice | Completion evidence |
 | --- | --- | --- |
 | Foundation — verified checkpoint | Workspaces, Next/Express, shared contracts, Prisma/Redis configuration, optional Compose, sample upstream, safe errors/logs, readiness, shell, tests, README | 034be60 user-verified checkpoint; Neon/Upstash replace Docker on this machine |
-| Phase 3 Authentication — implemented, manual review pending | Login/register/logout, hashed passwords/sessions, protected shell, session ownership | Automated auth lifecycle, cookie/Origin protection, two-user session isolation; see current record above |
-| Gateway vertical slice | Owned routes/hashed revocable keys, predefined destinations, proxy, time/byte bounds, atomic Redis limits | Real request, revoked/wrong-route key, SSRF restrictions, concurrent real-Redis limit tests |
+| Phase 3 Authentication — user verified | Login/register/logout, hashed passwords/sessions, protected shell, session ownership | 30 automated tests plus user-confirmed auth journey |
+| Phase 4 management — current | Owned routes/hashed revocable keys, predefined destinations, forms/tables | Current record above; isolated ownership/validation tests and explicit migration evidence |
+| Gateway vertical slice — next | Proxy, admission, destination resolution, time/byte bounds, atomic Redis limits | Real request, revoked/wrong-route key, SSRF restrictions, concurrent real-Redis limit tests |
 | Basic observability and tester | Simple sanitized event inserts, actual counts/mean/error rate, request tester | Send requests and observe persisted records/metrics; no seed traffic |
 | Finish | Responsive UI, meaningful regression checks, clean local setup and demo instructions | Manual complete journey and honest verification notes |
 
-Deferred: event batching/advanced retry queues, retention timers, complex quotas, extensive health monitoring, advanced analytics/p95, CI/hosting/production infrastructure. Security boundaries remain mandatory. Stop after Phase 3 authentication in this assignment; subsequent slices need a subsequent task, not automatic execution. Historical foundation-only scope below is superseded by the Phase 3 record above.
+Deferred: proxy/analytics in this assignment; event batching/advanced retry queues, retention timers, complex quotas, extensive health monitoring, advanced analytics/p95, CI/hosting/production infrastructure. Security boundaries remain mandatory. Stop after Phase 4 management; subsequent slices need a new user task. Current phase records supersede historical scope below.
 
 Foundation verification results and exact commands are maintained in README.md. The expanded reference below is retained for future development, not the initial implementation schedule or release checklist. Its old approval/Node 24/health/telemetry/80–130 hour requirements are superseded by this section and the revised user brief.
 
@@ -134,13 +173,13 @@ Study: password hashing vs random-token hashing, cookies/sessions, CSRF vs CORS,
 
 Priority: P0. Depends on: Phase 2. Estimated effort: 8–12 hours.
 
-- [ ] Implement and validate the server-only trusted-service catalog; sync safe service projections with disabled defaults/removal behavior.
-- [ ] Implement ApiRoute/ApiKey schema, checks/composite ownership FKs/indexes, and migrations.
-- [ ] Implement route create/list/detail/edit/enable/archive; preserve immutable route IDs and history.
-- [ ] Implement route-bound random key creation, SHA-256 lookup, one-time reveal, expiry, list, and idempotent revocation.
-- [ ] Serialize route/key quota checks and archive/issuance using transactions and row locks.
-- [ ] Build connected route and API-key forms/tables/reveal/revocation flows.
-- [ ] Test two-user ownership across all resource endpoints, including unauthorized key issuance and concurrent quotas.
+- [x] Implement server-only trusted sample catalog and safe projections; database catalog synchronization deferred by reduced scope.
+- [x] Implement ApiRoute/ApiKey schema, checks/composite ownership FKs/indexes, and additive migration; applied to development Neon.
+- [x] Implement route create/list/detail/edit/enable/archive; preserve immutable IDs and history.
+- [x] Implement route-bound random keys, SHA-256 storage, one-time reveal, expiry, list, and idempotent revocation; gateway hash lookup/admission deferred.
+- [x] Serialize archive/issuance with scoped row locks in bounded transactions; complex count quotas deferred. Real locking integration tests await isolated TEST_DATABASE_URL.
+- [x] Build connected route/key forms, tables, reveal, copy and confirmation flows; browser acceptance remains pending.
+- [x] Isolated HTTP two-user tests cover every implemented resource endpoint, including foreign key issuance/revocation; SQL constraint/race tests present but skipped without test DB.
 
 Completion: ROUTE-01/02, KEY-01/02, and the relevant OWN-01 cases pass. Raw keys cannot be recovered from list/database/logs. Service selection never accepts arbitrary URLs. Archiving revokes keys in the same transaction.
 

@@ -17,6 +17,7 @@ model User {
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   sessions     Session[]
+  routes       ApiRoute[]
 
   @@map("users")
 }
@@ -33,4 +34,43 @@ model Session {
   @@index([userId])
   @@index([expiresAt])
   @@map("sessions")
+}
+
+model ApiRoute {
+  id                 String    @id @default(uuid()) @db.Uuid
+  ownerId            String    @map("owner_id") @db.Uuid
+  name               String    @db.VarChar(80)
+  path               String    @db.VarChar(200)
+  upstreamServiceId  String    @map("upstream_service_id") @db.VarChar(64)
+  methods            String[]
+  rateLimitPerMinute Int       @map("rate_limit_per_minute")
+  timeoutMs          Int       @map("timeout_ms")
+  enabled            Boolean   @default(true)
+  archivedAt         DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  owner              User      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  keys               ApiKey[]
+
+  @@unique([id, ownerId])
+  @@index([ownerId, id])
+  @@map("api_routes")
+}
+
+model ApiKey {
+  id            String    @id @default(uuid()) @db.Uuid
+  ownerId       String    @map("owner_id") @db.Uuid
+  routeId       String    @map("route_id") @db.Uuid
+  name          String    @db.VarChar(80)
+  keyHash       String    @unique @map("key_hash") @db.Char(64)
+  displayPrefix String    @map("display_prefix") @db.VarChar(24)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(3)
+  route         ApiRoute  @relation(fields: [routeId, ownerId], references: [id, ownerId], onDelete: Restrict)
+
+  @@index([ownerId, id])
+  @@index([routeId, ownerId])
+  @@unique([id, routeId, ownerId])
+  @@map("api_keys")
 }

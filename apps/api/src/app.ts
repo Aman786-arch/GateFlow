@@ -5,8 +5,10 @@ import { AppError, errorHandler } from "./lib/errors.js";
 import { checkReadiness, type DependencyProbes } from "./lib/readiness.js";
 import { requestContext } from "./middleware/request-context.js";
 import { createAuthHttp, managementProtection, type AuthOptions } from "./modules/auth/http.js";
+import { createManagementHttp, type ManagementOptions } from "./modules/management/http.js";
 
-export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; auth?: AuthOptions }) {
+export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; auth?: AuthOptions; management?: ManagementOptions }) {
+  if (options.management && !options.auth) throw new Error("Management requires authentication.");
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -32,6 +34,7 @@ export function createApp(options: { logger: Logger; probes: DependencyProbes; p
       return auth.requireAuth(req, res, next);
     });
   }
+  if (options.management) app.use("/api/v1", createManagementHttp(options.management));
   app.get("/api/v1/status", async (_req, res) => {
     const readiness = await checkReadiness(options.probes, options.probeTimeoutMs);
     const body: FoundationStatus = {

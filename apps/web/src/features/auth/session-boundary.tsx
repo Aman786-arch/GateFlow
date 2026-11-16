@@ -36,6 +36,7 @@ export function LogoutButton() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function logout() {
+    window.dispatchEvent(new Event("gateflow:clear-secrets"));
     setBusy(true); setError("");
     try { await authRequest("logout"); window.location.replace("/login"); }
     catch (failure) {

@@ -6,6 +6,8 @@ import { createLogger } from "./lib/logger.js";
 import { createRedis } from "./lib/redis.js";
 import { prismaAuthStore } from "./modules/auth/store.js";
 import { redisAbuseGuard } from "./modules/auth/guard.js";
+import { createTrustedServices } from "./config/trusted-services.js";
+import { prismaManagementStore } from "./modules/management/store.js";
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
@@ -17,7 +19,7 @@ const app = createApp({ logger, auth: {
   store: prismaAuthStore(database), guard: redisAbuseGuard(redis), origin: env.APP_ORIGIN,
   production: env.NODE_ENV === "production",
   registrationEnabled: env.REGISTRATION_ENABLED === "true" || (env.REGISTRATION_ENABLED === undefined && env.NODE_ENV === "development"),
-}, probes: {
+}, management: { store: prismaManagementStore(database), catalog: createTrustedServices(env.SAMPLE_PORT) }, probes: {
   postgres: async () => { await database.$queryRaw`SELECT 1`; },
   redis: async () => {
     if (!redis.isReady) throw new Error("Redis is not ready");
