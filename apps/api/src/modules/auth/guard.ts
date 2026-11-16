@@ -20,7 +20,7 @@ export function redisAbuseGuard(redis: ReturnType<typeof createRedis>, namespace
         redis.eval(authLimitScript, { keys: [`${namespace}:${scope}:${digest(identifier)}`], arguments: [String(windowMs)] }),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("Timeout")), 1800); }),
       ]);
-      if (!Array.isArray(result) || typeof result[0] !== "number" || typeof result[1] !== "number") throw new Error("Invalid counter");
+      if (!Array.isArray(result) || result.length !== 2 || !result.every((value: unknown) => typeof value === "number" && Number.isSafeInteger(value)) || result[0] < 1 || result[1] < 0 || result[1] > windowMs) throw new Error("Invalid counter");
       return result[0] > limit ? Math.max(1, Math.ceil(result[1] / 1000)) : 0;
     } catch {
       throw new AppError(503, "AUTH_UNAVAILABLE", "Authentication is temporarily unavailable.");

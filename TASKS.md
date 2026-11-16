@@ -1,5 +1,42 @@
 # GateFlow — Implementation roadmap
 
+## Phase 8 final review evidence
+
+Current scope: final engineering/security review only, 2026-11-17. This record supersedes the old phase assignments/checklists below. Started the resumed review from **447aa15**, branch main, clean working tree. The user had committed the prior hardening and their corrected Redis transport test; those changes were reviewed and preserved. No automatic commit or public deployment was performed in this continuation.
+
+User-reported checkpoint (not substituted for checks run here): lint/typecheck passed, 70 tests passed / 4 skipped, production build passed before the test-only correction, audit zero vulnerabilities, real Neon/Upstash checks passed, three migrations up to date, live analytics and cross-account isolation manually verified. Earlier user reports verified authentication/session persistence, keys, forwarding and quota/reset behavior.
+
+Reviewed controls: scrypt/session cookies/Origin protections; owner-scoped route/key/analytics queries; key entropy/hash-only storage/expiry/revocation/binding; literal target/path/method restrictions, header/media policy, streaming bounds and cancellation; Lua decisions and queue failure behavior; SQL ownership/checks/uniqueness/locking/snapshot isolation; bounded telemetry and redacted errors; frontend labels/dialogs/stale states/security headers; dependency audit and production configuration. Detailed findings and limits are in README's Phase 8 table.
+
+- [x] Reviewed `447aa15` fixes: Redis queue bounds, probe coalescing, monotonic deadlines, gateway Lua validation, loopback validation, frame/referrer headers, filtered-row correctness, isolated DB guard and minimatch patch.
+- [x] Preserved the user's RESP HELLO handling, queue-fill sequence, fail-closed guard assertions and destroy-before-await cleanup. Extracted that controlled transport for reuse; it does not claim to implement Redis Lua.
+- [x] Fixed confirmed recovery gap: a live but silent Redis socket retained pending reply slots indefinitely. Added native heartbeat/socket timeout; real-client local transport test proves reconnection, no admission replay, subsequent auth/gateway success and healthy idle connection reuse with actual production timings.
+- [x] Tightened auth guard result validation: malformed counts or missing/out-of-range expiry now return sanitized 503. Added regression coverage; auth allowances/Lua semantics unchanged.
+- [x] Reviewed four opt-in PostgreSQL tests and documented exact safe Neon database selection, masked PowerShell setup, expected outcomes and test-schema-only cleanup. No test database provisioned and no fixtures inserted into development Neon.
+- [x] Documented HTTPS/cookies/origin, trusted proxy/SSRF, least privilege/secrets/TLS, current runtime security patch requirement, ingress/resource/retention and backup/restore prerequisites. Loopback restrictions remain unchanged.
+
+Commands actually executed in this continuation:
+
+| Check | Actual outcome |
+| --- | --- |
+| `npm.cmd run lint` | PASS, API/tests/scripts and web; no disabled rules |
+| `npm.cmd run typecheck` | PASS, all workspaces and tooling |
+| `npm.cmd test` | PASS: **72 passed, 0 failed, 4 skipped**, 8 files passed / 1 skipped, 85.00 seconds |
+| `npm.cmd exec -- vitest run apps/api/tests/redis-bounds.test.ts` | PASS: 2 controlled transport tests, 81.32 seconds; real production timing, independent of live Redis |
+| `npm.cmd run build` | PASS: contracts, Prisma generation, compiled API/sample, production Next; protected pages remain dynamic |
+| `npm.cmd audit --json` | PASS outside sandbox: 0 vulnerabilities. Initial sandbox request could not reach audit endpoint; retry completed successfully |
+| `npm.cmd run test:services` | PASS outside sandbox: read-only Neon tables/indexes/empty-owner analytics SQL; real auth Lua 5/12 admitted; gateway Lua 5/20, independent keys, TTL and reset; exact expiring test keys only |
+| `npx.cmd prisma migrate status` from apps/api | PASS outside sandbox, read-only: all 3 migrations found, database up to date. Connection output was withheld; no migration applied |
+| `node .tmp/phase8-web-smoke.mjs` | PASS: temporary production Next on an ephemeral loopback port; login framing/CSP/referrer/nosniff headers and email/password labels; /overview, /routes, /api-keys redirect unauthenticated requests to /login (307). Temporary server stopped. No authenticated/browser/HTTPS acceptance claimed |
+| Node imports of compiled Redis/auth/gateway/analytics modules | PASS: runtime ESM imports, no listener startup |
+| `git diff --check` and local Markdown link review | PASS; normal LF/CRLF Git notices only |
+
+The four skipped SQL cases are still **unrun**, because TEST_DATABASE_URL is not configured. They are store ownership/uniqueness, composite constraints, archive/issuance race, and populated analytics/ownership/time fixtures. Instructions in README require a new empty named test database and direct connection; service checks do not replace them. No schema/migration/credential/dependency changes, live user mutations, Docker/WSL, paid resources or public deployment were performed. Existing pg TLS-mode future-semantics warning remains; credentials and certificate verification were not changed.
+
+Changed tracked files in this continuation: `apps/api/src/lib/redis.ts`, `apps/api/src/modules/auth/guard.ts`, `apps/api/tests/redis-bounds.test.ts`, `apps/api/tests/gateway-limiter.test.ts`, README.md, TASKS.md and ARCHITECTURE.md. The ignored `.tmp/phase8-web-smoke.mjs` is a local verification helper, not deployment infrastructure. No commit created.
+
+Outstanding release gates: all four real SQL tests on an isolated database; patched Node runtime and clean install validation; browser responsive/keyboard/screen-reader/contrast checks; actual HTTPS/ingress tests; pre-auth/global traffic budgets, least-privilege deployment roles, backup/restore and a measured bounded load exercise. Historical expanded roadmap items are not silently marked complete. The local engineering review does not certify production readiness. Stop after Phase 8.
+
 ## Phase 7 — gateway analytics (current; supersedes older phase scopes)
 
 The user manually verified Phase 6 five successes, HTTP 429, and quota reset. This phase adds RequestEvent metadata and an owner-scoped Overview dashboard; prior traffic is not backfilled. Analytics covers requests with a safely parsed gateway path whose route lookup succeeds, including known-route credential failures, disabled/archived-route rejections, authenticated rate-limit denials, and interrupted responses. Malformed paths/credential queries rejected before lookup, unknown routes, route-lookup database failures, and disconnects before owner resolution are excluded. Management and infrastructure probes never count. These are recorded-request metrics, not a complete attempt ledger.

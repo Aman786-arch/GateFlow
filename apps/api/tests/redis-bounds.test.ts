@@ -6,12 +6,14 @@ import { redisGatewayLimiter } from "../src/modules/gateway/limiter.js";
 import { redisAbuseGuard } from "../src/modules/auth/guard.js";
 
 // Controlled RESP transport: verifies queue bounds and failure handling.
-it("bounds the real Redis client's stalled queue and fails both guards closed", async () => {
+async function transport(onCommand: (parts: string[], socket: Socket, connection: number) => void) {
   const sockets = new Set<Socket>();
-  let stalled = 0;
+  let connections = 0;
 
   const server = createServer((socket) => {
+    const connection = ++connections;
     sockets.add(socket);
+    socket.on("error", () => { /* Client timeouts deliberately close test sockets. */ });
     socket.on("close", () => sockets.delete(socket));
 
     let buffered = Buffer.alloc(0);
@@ -51,7 +53,7 @@ it("bounds the real Redis client's stalled queue and fails both guards closed", 
         } else if (parts[0] === "CLIENT") {
           socket.write("+OK\r\n");
         } else {
-          stalled++;
+          onCommand(parts, socket, connection);
         }
       }
     });
@@ -67,8 +69,21 @@ it("bounds the real Redis client's stalled queue and fails both guards closed", 
     throw new Error("Missing test port");
   }
 
+  return {
+    url: `redis://127.0.0.1:${address.port}`,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+it("bounds the real Redis client's stalled queue and fails both guards closed", async () => {
+  let stalled = 0;
+  const fixture = await transport(() => { stalled++; });
+
   const redis = createRedis(
-    `redis://127.0.0.1:${address.port}`,
+    fixture.url,
     createLogger("silent")
   );
 
@@ -121,10 +136,44 @@ it("bounds the real Redis client's stalled queue and fails both guards closed", 
   } finally {
     if (redis.isOpen) redis.destroy();
 
-    for (const socket of sockets) socket.destroy();
-
-    await new Promise<void>((resolve) =>
-      server.close(() => resolve())
-    );
+    await fixture.close();
   }
 });
+
+it("reconnects a silent socket without replaying admissions and keeps healthy idle sockets alive", async () => {
+  const commands: { command: string; connection: number }[] = [];
+  const fixture = await transport((parts, socket, connection) => {
+    const command = parts[0] ?? "";
+    commands.push({ command, connection });
+    if (connection === 1) return; // First connection stalls after handshake.
+    if (command === "PING") socket.write("+PONG\r\n");
+    else if (command === "EVALSHA") socket.write("*3\r\n:1\r\n:4\r\n:60\r\n");
+    else if (command === "EVAL") socket.write("*2\r\n:1\r\n:60000\r\n");
+  });
+  const redis = createRedis(fixture.url, createLogger("silent"));
+  let ready = 0;
+  redis.on("ready", () => { ready++; });
+  try {
+    await redis.connect();
+    const gateway = redisGatewayLimiter(redis);
+    const auth = redisAbuseGuard(redis);
+    expect(await Promise.allSettled([
+      gateway("test-route", "a".repeat(64), 5), auth("test", "identifier", 5, 60000),
+    ])).toMatchObject([
+      { status: "rejected", reason: { status: 503 } },
+      { status: "rejected", reason: { status: 503 } },
+    ]);
+    // Uses actual production timers: one heartbeat at 15s then a 30s silent
+    // socket deadline. No tests touch hosted Redis or retry the old request.
+    await expect.poll(() => ready, { timeout: 50000, interval: 100 }).toBe(2);
+    expect(commands.filter((row) => row.connection > 1 && row.command !== "PING")).toEqual([]);
+    expect(await redis.ping()).toBe("PONG");
+    expect(await gateway("test-route", "a".repeat(64), 5)).toMatchObject({ allowed: true, remaining: 4 });
+    expect(await auth("test", "identifier", 5, 60000)).toBe(0);
+    await expect.poll(() => commands.filter((row) => row.connection === 2 && row.command === "PING").length, { timeout: 35000, interval: 100 }).toBeGreaterThanOrEqual(3);
+    expect(ready).toBe(2);
+  } finally {
+    if (redis.isOpen) redis.destroy();
+    await fixture.close();
+  }
+}, 90000);
