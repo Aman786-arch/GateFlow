@@ -7,6 +7,7 @@ import { PrismaClient } from "../src/generated/prisma/client.js";
 import { prismaManagementStore, type KeyInsert, type ManagementStore } from "../src/modules/management/store.js";
 import type { RouteInput } from "@gateflow/contracts";
 import { prismaAnalyticsStore } from "../src/modules/analytics/store.js";
+import { isolatedDatabaseName } from "./helpers/test-database.js";
 
 // Opt-in only: never load .env or use DATABASE_URL. A disposable test database is
 // required even though every run also uses its own random schema.
@@ -25,18 +26,12 @@ describe.skipIf(!testUrl)("isolated PostgreSQL migrations and management store",
   };
   beforeAll(async () => {
     if (!testUrl) throw new Error("TEST_DATABASE_URL is required.");
-    const url = new URL(testUrl);
-    if (!["postgres:", "postgresql:"].includes(url.protocol) || !/^gateflow_test(?:_[a-z0-9]+)?$/.test(decodeURIComponent(url.pathname.slice(1)))) {
-      throw new Error("Refusing test connection: database must be named gateflow_test or gateflow_test_<suffix>.");
-    }
-    for (const name of url.searchParams.keys()) {
-      if (["options", "database", "dbname", "host", "hostaddr", "port", "user", "password", "service", "schema", "search_path"].includes(name)) {
-        throw new Error("Refusing connection overrides in TEST_DATABASE_URL; keep only TLS connection parameters.");
-      }
-    }
+    const databaseName = isolatedDatabaseName(testUrl);
     if (!/^gf_test_[a-f0-9]{24}$/.test(schema)) throw new Error("Invalid test schema.");
     const config = { connectionString: testUrl, connectionTimeoutMillis: 2000, statement_timeout: 4000, options: `-c search_path=${schema}` };
     pool = new Pool({ ...config, max: 2 });
+    const actual = await pool.query<{ name: string }>("SELECT current_database() AS name");
+    if (actual.rows[0]?.name !== databaseName) throw new Error("Refusing test connection: actual database differs from the isolated target.");
     await pool.query(`CREATE SCHEMA "${schema}"`); created = true;
     for (const migration of ["20261116000100_auth_foundation", "20261116000200_routes_and_keys", "20261116000300_gateway_events"]) {
       await pool.query(await readFile(new URL(`../prisma/migrations/${migration}/migration.sql`, import.meta.url), "utf8"));

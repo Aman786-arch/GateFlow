@@ -10,6 +10,14 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   logging: false, // Do not write request paths/query strings into development access logs.
   transpilePackages: ["@gateflow/contracts"],
+  async headers() {
+    return [{ source: "/:path*", headers: [
+      { key: "X-Frame-Options", value: "DENY" },
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+      { key: "X-Content-Type-Options", value: "nosniff" },
+    ] }];
+  },
   async rewrites() {
     return [
       { source: "/api/:path*", destination: `${backend}/api/:path*` },

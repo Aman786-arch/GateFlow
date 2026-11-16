@@ -24,7 +24,7 @@
     "infra:status": "docker compose --env-file .env -f infra/compose.yaml ps"
   },
   "overrides": {
-    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.8" }
+    "minimatch": "11.0.8"
   },
   "devDependencies": {
     "@next/eslint-plugin-next": "16.4.6",

@@ -5,26 +5,28 @@ export type DependencyProbes = {
   redis: () => Promise<void>;
 };
 
-async function probe(check: () => Promise<void>, timeoutMs: number): Promise<"up" | "down"> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      Promise.resolve().then(check),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error("Probe timed out")), timeoutMs);
-      }),
-    ]);
-    return "up";
-  } catch {
-    return "down";
-  } finally {
-    clearTimeout(timer);
-  }
+function singleProbe(check: () => Promise<void>, timeoutMs: number) {
+  let inFlight: Promise<"up" | "down"> | undefined;
+  return () => {
+    if (inFlight) return inFlight;
+    let timer: ReturnType<typeof setTimeout>;
+    const work = Promise.resolve().then(check).then(() => "up" as const, () => "down" as const);
+    const response = Promise.race([work, new Promise<"down">((resolve) => {
+      timer = setTimeout(() => resolve("down"), timeoutMs);
+    })]);
+    inFlight = response;
+    // A timeout settles the HTTP response, not the driver operation. Keep its
+    // slot until actual completion; concurrent endpoints share the same probe.
+    void work.then(() => { clearTimeout(timer); inFlight = undefined; });
+    return response;
+  };
 }
 
-export async function checkReadiness(probes: DependencyProbes, timeoutMs = 2000): Promise<Readiness> {
-  const [postgres, redis] = await Promise.all([
-    probe(probes.postgres, timeoutMs), probe(probes.redis, timeoutMs),
-  ]);
-  return { status: postgres === "up" && redis === "up" ? "ready" : "not_ready", dependencies: { postgres, redis } };
+export function createReadinessCheck(probes: DependencyProbes, timeoutMs = 2000) {
+  const postgresProbe = singleProbe(probes.postgres, timeoutMs);
+  const redisProbe = singleProbe(probes.redis, timeoutMs);
+  return async (): Promise<Readiness> => {
+    const [postgres, redis] = await Promise.all([postgresProbe(), redisProbe()]);
+    return { status: postgres === "up" && redis === "up" ? "ready" : "not_ready", dependencies: { postgres, redis } };
+  };
 }

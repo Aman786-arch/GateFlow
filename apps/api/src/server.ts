@@ -21,7 +21,6 @@ const analyticsStore = prismaAnalyticsStore(database);
 const recorder = createRecorder(analyticsStore.insert, logger);
 void redis.connect().catch(() => logger.warn({ event: "redis_connect_failed" }));
 
-if (env.API_HOST !== "127.0.0.1") throw new Error("Gateway must remain loopback-only until gateway rate limiting is implemented.");
 const app = createApp({ logger, analytics: { store: analyticsStore, recorder }, gateway: { recorder, limiter: redisGatewayLimiter(redis), store: prismaGatewayStore(database), catalog: createTrustedServices(env.SAMPLE_PORT) }, auth: {
   store: prismaAuthStore(database), guard: redisAbuseGuard(redis), origin: env.APP_ORIGIN,
   production: env.NODE_ENV === "production",

@@ -2,7 +2,7 @@ import express from "express";
 import type { FoundationStatus } from "@gateflow/contracts";
 import type { Logger } from "pino";
 import { AppError, errorHandler } from "./lib/errors.js";
-import { checkReadiness, type DependencyProbes } from "./lib/readiness.js";
+import { createReadinessCheck, type DependencyProbes } from "./lib/readiness.js";
 import { requestContext } from "./middleware/request-context.js";
 import { createAuthHttp, managementProtection, type AuthOptions } from "./modules/auth/http.js";
 import { createManagementHttp, type ManagementOptions } from "./modules/management/http.js";
@@ -12,6 +12,7 @@ import { analyticsHttp, type AnalyticsOptions } from "./modules/analytics/http.j
 export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; auth?: AuthOptions; management?: ManagementOptions; gateway?: GatewayOptions; analytics?: AnalyticsOptions }) {
   if ((options.management || options.analytics) && !options.auth) throw new Error("Management requires authentication.");
   const app = express();
+  const checkReadiness = createReadinessCheck(options.probes, options.probeTimeoutMs);
   app.disable("x-powered-by");
   app.set("trust proxy", false);
   app.use(requestContext(options.logger));
@@ -20,7 +21,7 @@ export function createApp(options: { logger: Logger; probes: DependencyProbes; p
   // Liveness intentionally does not require a database or Redis connection.
   app.get("/healthz/live", (_req, res) => res.json({ status: "alive" }));
   app.get("/healthz/ready", async (_req, res) => {
-    const readiness = await checkReadiness(options.probes, options.probeTimeoutMs);
+    const readiness = await checkReadiness();
     res.status(readiness.status === "ready" ? 200 : 503).json(readiness);
   });
 
@@ -40,7 +41,7 @@ export function createApp(options: { logger: Logger; probes: DependencyProbes; p
   if (options.management) app.use("/api/v1", createManagementHttp(options.management));
   if (options.analytics) app.use("/api/v1", analyticsHttp(options.analytics));
   app.get("/api/v1/status", async (_req, res) => {
-    const readiness = await checkReadiness(options.probes, options.probeTimeoutMs);
+    const readiness = await checkReadiness();
     const body: FoundationStatus = {
       data: { name: "GateFlow", stage: "foundation", version: "0.1.0", checkedAt: new Date().toISOString(), readiness },
     };

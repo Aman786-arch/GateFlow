@@ -28,7 +28,7 @@ export function redisGatewayLimiter(redis: ReturnType<typeof createRedis>, names
   return async (routeId, keyHash, limit) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (!redis.isReady || !Number.isInteger(limit) || limit < 1 || limit > 120 || !/^[a-f0-9]{64}$/.test(keyHash)) throw new Error("Invalid admission");
+      if (!redis.isReady || !Number.isInteger(windowMs) || windowMs < 1 || !Number.isInteger(limit) || limit < 1 || limit > 120 || !/^[a-f0-9]{64}$/.test(keyHash)) throw new Error("Invalid admission");
       const args = { keys: [gatewayCounterKey(namespace, routeId, keyHash)], arguments: [String(limit), String(windowMs)] };
       const command = async () => {
         try { return await redis.evalSha(sha, args); }
@@ -38,7 +38,7 @@ export function redisGatewayLimiter(redis: ReturnType<typeof createRedis>, names
         }
       };
       const result: unknown = await Promise.race([command(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("Timeout")), 1800); })]);
-      if (!Array.isArray(result) || result.length !== 3 || !result.every((value: unknown) => typeof value === "number" && Number.isInteger(value)) || ![0,1].includes(result[0]) || result[1] < 0 || result[1] > limit || result[2] < 1) throw new Error("Invalid decision");
+      if (!Array.isArray(result) || result.length !== 3 || !result.every((value: unknown) => typeof value === "number" && Number.isInteger(value)) || ![0,1].includes(result[0]) || result[1] < 0 || result[1] >= limit || result[2] < 1 || result[2] > Math.ceil(windowMs / 1000) || (result[0] === 0 && result[1] !== 0)) throw new Error("Invalid decision");
       return { allowed: result[0] === 1, limit, remaining: result[1], reset: result[2] };
     } catch { throw new AppError(503, "RATE_LIMIT_UNAVAILABLE", "Gateway admission is temporarily unavailable."); }
     finally { clearTimeout(timer); }

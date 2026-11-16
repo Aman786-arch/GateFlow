@@ -10,6 +10,7 @@ import { errorHandler } from "../src/lib/errors.js";
 import { createLogger } from "../src/lib/logger.js";
 import { requestContext } from "../src/middleware/request-context.js";
 import { createSampleApp } from "../../../examples/upstream/src/app.js";
+import { createReadinessCheck } from "../src/lib/readiness.js";
 
 // Probe injection tests HTTP behavior only. Real PostgreSQL/Redis checks are test:services.
 const up = async () => {};
@@ -43,6 +44,21 @@ describe("foundation HTTP contracts", () => {
     const response = await request(createApp({ logger, probes: { postgres: hanging, redis: up }, probeTimeoutMs: 15 })).get("/healthz/ready");
     expect(response.status).toBe(503);
     expect(response.body.dependencies.postgres).toBe("down");
+  });
+
+  it("shares unresolved probes after timeout and recovers only when the driver settles", async () => {
+    let calls = 0;
+    let resolve: () => void = () => {};
+    const work = new Promise<void>((done) => { resolve = done; });
+    const check = createReadinessCheck({ postgres: () => { calls++; return work; }, redis: up }, 10);
+    const results = await Promise.all(Array.from({ length: 20 }, () => check()));
+    expect(results.every((value) => value.dependencies.postgres === "down")).toBe(true);
+    expect((await check()).status).toBe("not_ready");
+    expect(calls).toBe(1);
+    resolve();
+    await new Promise((done) => setImmediate(done));
+    expect((await check()).status).toBe("ready");
+    expect(calls).toBe(2);
   });
 
   it("generates request IDs instead of trusting supplied values", async () => {
@@ -103,6 +119,9 @@ describe("configuration", () => {
     const values = { DATABASE_URL: "postgresql://localhost/gateflow", REDIS_URL: "redis://localhost:6379" };
     expect(parseEnv(values).API_HOST).toBe("127.0.0.1");
     expect(() => parseEnv({ ...values, API_PORT: "70000" })).toThrow("API_PORT");
+    expect(() => parseEnv({ ...values, API_HOST: "0.0.0.0" })).toThrow("API_HOST");
+    expect(() => parseEnv({ ...values, NODE_ENV: "production" })).toThrow("APP_ORIGIN");
+    expect(parseEnv({ ...values, NODE_ENV: "production", APP_ORIGIN: "https://example.test" }).REGISTRATION_ENABLED).toBeUndefined();
   });
 });
 

@@ -2,7 +2,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { Writable } from "node:stream";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { createLogger } from "../src/lib/logger.js";
 import type { GatewayRoute, GatewayKey, GatewayStore } from "../src/modules/gateway/store.js";
@@ -60,6 +60,19 @@ async function chunked(body: string) {
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 }
 describe("real socket gateway", () => {
+  it("keeps the total deadline monotonic when the wall clock moves backwards during admission", async () => {
+    const f = fixture("/slow"); f.route.timeoutMs = 40;
+    const route = f.store.route;
+    let clock: ReturnType<typeof vi.spyOn> | undefined;
+    f.store.route = async (id) => {
+      const value = await route(id);
+      const earlier = Date.now() - 60000;
+      clock = vi.spyOn(Date, "now").mockReturnValue(earlier);
+      return value;
+    };
+    try { expect((await f.get()).status).toBe(504); }
+    finally { clock?.mockRestore(); }
+  });
   it("records actual success, rejection and authenticated 429 exactly once without sensitive data", async () => {
     const rows: GatewayEvent[] = []; const recorder = createRecorder(async (row) => { rows.push(row); },createLogger("silent"));
     const f = fixture("/echo",undefined,recorder);

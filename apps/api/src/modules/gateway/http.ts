@@ -88,7 +88,7 @@ export function gateway(options: GatewayOptions): RequestHandler {
       if (!route || !route.enabled || route.archivedAt) throw new AppError(404, "ROUTE_UNAVAILABLE", "This gateway route is unavailable.");
       if (!key || key.routeId !== route.id || key.ownerId !== route.ownerId || key.revokedAt || key.expiresAt.getTime() <= Date.now()) throw new AppError(401, "INVALID_API_KEY", "A valid route API key is required.");
       clearTimeout(timer);
-      const remaining = Math.min(10000, route.timeoutMs) - (Date.now() - started);
+      const remaining = Math.min(10000, route.timeoutMs) - (performance.now() - monotonicStart);
       if (remaining <= 0) { timeout(); return; }
       timer = setTimeout(timeout, remaining);
       const target = options.catalog.find((item) => item.id === route.upstreamServiceId);
