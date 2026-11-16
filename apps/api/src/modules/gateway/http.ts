@@ -6,9 +6,10 @@ import { z } from "zod";
 import { routePathSchema } from "@gateflow/contracts";
 import { AppError } from "../../lib/errors.js";
 import type { GatewayStore } from "./store.js";
+import type { GatewayLimiter } from "./limiter.js";
 
 export type GatewayTarget = { id: string; baseUrl: string; allowedAddress: string; methods: readonly string[]; allowsPath(path: string): boolean };
-export type GatewayOptions = { store: GatewayStore; catalog: readonly GatewayTarget[] };
+export type GatewayOptions = { store: GatewayStore; catalog: readonly GatewayTarget[]; limiter: GatewayLimiter };
 const mediaAllowed = (value: string) => /^(application\/(json|[a-z0-9!#$&^_.+-]+\+json)|text\/plain)(\s*;|$)/i.test(value);
 const blockedNames = (value: string | undefined) => new Set((value ?? "").toLowerCase().split(",").map((part) => part.trim()));
 function bound(bytes: number, status: number) {
@@ -83,6 +84,15 @@ export function gateway(options: GatewayOptions): RequestHandler {
       const hasBody = Boolean(req.headers["transfer-encoding"]) || Number(req.headers["content-length"] ?? 0) > 0;
       if (Number(req.headers["content-length"] ?? 0) > 1048576) throw new AppError(413, "PAYLOAD_TOO_LARGE", "Request exceeds 1 MiB.");
       if ((req.headers["content-encoding"] && req.headers["content-encoding"] !== "identity") || (hasBody && !mediaAllowed(req.get("content-type") ?? ""))) throw new AppError(415, "UNSUPPORTED_MEDIA", "Only uncompressed JSON and text requests are permitted.");
+      const decision = await options.limiter(route.id, hash, route.rateLimitPerMinute);
+      if (finished) return;
+      res.setHeader("RateLimit-Limit", decision.limit);
+      res.setHeader("RateLimit-Remaining", decision.remaining);
+      res.setHeader("RateLimit-Reset", decision.reset);
+      if (!decision.allowed) {
+        res.setHeader("Retry-After", decision.reset);
+        throw new AppError(429, "RATE_LIMITED", "Route API key quota exhausted. Wait until reset.");
+      }
       const headers: Record<string, string> = { "accept-encoding": "identity" };
       const excluded = blockedNames(req.get("connection"));
       for (const name of ["accept", "content-type"]) { const value = req.get(name); if (value && !excluded.has(name)) headers[name] = value; }

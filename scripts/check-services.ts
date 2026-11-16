@@ -4,6 +4,7 @@ import { createDatabase } from "../apps/api/src/db/client.js";
 import { createLogger } from "../apps/api/src/lib/logger.js";
 import { createRedis } from "../apps/api/src/lib/redis.js";
 import { redisAbuseGuard, digest } from "../apps/api/src/modules/auth/guard.js";
+import { redisGatewayLimiter, gatewayCounterKey } from "../apps/api/src/modules/gateway/limiter.js";
 
 const env = loadEnv();
 const database = createDatabase(env.DATABASE_URL);
@@ -37,6 +38,27 @@ try {
         if (decisions.filter((retry) => retry === 0).length !== 5 || !decisions.every((retry) => retry >= 0 && retry <= 10)) throw new Error("Auth admission count mismatch");
         if (await redis.pTTL(authKey) <= 0) throw new Error("Auth counter lacks expiry");
       } finally { await redis.del(authKey); }
+      const namespace = `${key}:gateway`;
+      const hashes = [digest(randomUUID()), digest(randomUUID())];
+      const route = randomUUID();
+      const counters = hashes.map((hash) => gatewayCounterKey(namespace, route, hash));
+      try {
+        // Short test windows only; production always uses 60 seconds.
+        const windowMs = 5000;
+        const time: unknown = await redis.eval("local t=redis.call('TIME'); return tonumber(t[1])*1000+math.floor(tonumber(t[2])/1000)", { keys: [], arguments: [] });
+        if (typeof time !== "number") throw new Error("Invalid clock");
+        if (time % windowMs > 500) await new Promise((resolve) => setTimeout(resolve, windowMs - time % windowMs + 50));
+        const limiter = redisGatewayLimiter(redis, namespace, windowMs);
+        const decisions = await Promise.all(Array.from({ length: 20 }, () => limiter(route, hashes[0]!, 5)));
+        if (decisions.filter((item) => item.allowed).length !== 5) throw new Error("Concurrent gateway quota bypass");
+        if (!(await limiter(route, hashes[1]!, 5)).allowed) throw new Error("Keys share quota");
+        const ttl = await redis.pTTL(counters[0]!);
+        if (ttl <= 0 || ttl > windowMs) throw new Error("Invalid expiry");
+        await new Promise((resolve) => setTimeout(resolve, ttl + 100));
+        if (await redis.exists(counters[0]!) !== 0) throw new Error("Counter did not expire");
+        if (!(await limiter(route, hashes[0]!, 5)).allowed) throw new Error("Quota did not reset");
+        console.info("PASS real gateway Lua: 5/20 concurrent admissions, independent keys, expiry and reset.");
+      } finally { await redis.del(counters); }
     })(),
   ]);
   const labels = ["PostgreSQL migrated User/ApiRoute/ApiKey tables and management indexes (read-only)", "real Redis Lua increment/expiry and concurrent auth guard (5 of 12 admitted)"];

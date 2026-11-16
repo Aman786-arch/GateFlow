@@ -94,7 +94,7 @@ export function FoundationStatusPanel() {
       <Card className="p-5 sm:p-6">
         <span className="mb-5 inline-flex rounded-md border border-border bg-background p-2"><ShieldCheck className="size-5 text-primary" aria-hidden="true" /></span>
         <h2 className="font-semibold">Your protected workspace</h2>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">Authentication, routes, and API keys are connected. This workspace reports live service checks. Local gateway forwarding is available; gateway rate limiting is pending.</p>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">Authentication, routes, and API keys are connected. This workspace reports live service checks. Local gateway forwarding is available; Redis gateway rate limiting is active per route and API key.</p>
         <p className="mt-5 flex items-center gap-2 text-xs text-muted-foreground"><Unplug className="size-3.5" aria-hidden="true" />Gateway access requires a valid route key.</p>
       </Card>
     </div>

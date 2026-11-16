@@ -1,5 +1,13 @@
 # GateFlow
 
+## Phase 6 — Redis gateway limits (current, overrides older phase notes)
+
+The user manually verified Phase 5 authenticated HTTP 200/sample JSON and missing/invalid key rejection. Gateway rate limiting is now active: each validated route/key pair gets the route's current configured allowance per fixed UTC minute. Redis TIME selects the window; one Lua script checks count, conditionally increments, and sets absolute expiry at the boundary. Denials do not increment or extend the window. EVALSHA uses bounded EVAL fallback only for NOSCRIPT. The command wait is capped at 1.8 seconds; unavailable Redis, script errors, malformed results, or timeouts fail closed with sanitized 503. No local counter fallback exists. The existing auth abuse limiter is unchanged.
+
+Admission occurs after route/key/catalog/method/payload-header validation and before an upstream connection. Invalid keys do not touch counters. Redis keys contain only a versioned namespace, route UUID, and SHA-256 key digest. RateLimit-Limit is configured requests/minute; RateLimit-Remaining is the post-admission allowance; RateLimit-Reset is rounded-up seconds until the Redis-clock window ends. On 429, remaining is zero and Retry-After equals Reset. Headers are returned on admitted requests (including later upstream failures) and quota rejection; invalid credentials/Redis failures have no fabricated rate metadata. These fields are GateFlow's explicit contract, not a claim of standards conformance.
+
+Lowering/increasing a route limit retains counts already used in the minute. Every admitted request consumes one slot, including subsequent upstream failure, cancellation, or timeout; no refunds/retries. A timed-out Redis command can conservatively consume allowance even though forwarding is refused. Redis restart/eviction can lose counters; fixed windows permit boundary bursts. Lists display configured policy, not live usage metrics. No route-wide/ingress cap, analytics, public deployment, new dependency, database migration, .env edit, or automatic commit is part of Phase 6. Keep the existing loopback-only restriction. Tests use unique expiring namespaces and exact-key cleanup, never FLUSHALL.
+
 Current assignment: Phase 5 secure local reverse proxy. The Phase 5 checkpoint and README manual instructions supersede older phase status statements below. Phase 4 core functionality was manually verified by the user. Gateway rate limiting and analytics remain deferred; no public exposure or automatic commit.
 
 An educational API gateway portfolio project. **Current delivery: Phase 4 — API Key and Route Management.** Authentication, protected Routes/API Keys pages, route configuration, and route-bound key issuance/revocation work. Reverse proxying and analytics remain deferred; no traffic is fabricated. This is not a production-ready service.
@@ -239,3 +247,52 @@ catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } els
 Expect 401. For other tests, repeat the masked-key block and wrap its Invoke-RestMethod call in the same status-only try/catch. Disable Catalog: expect 404; re-enable and retry: 200. Use another route's key or a revoked key: 401. POST to GET-only Catalog: 405. Append `/%2e%2e` using `curl.exe --path-as-is` with a placeholder only to inspect rejection (never put a real key in process arguments). Automated raw-path tests verify rejection before upstream connection. To test upstream 503/deadlines without changing Catalog, create separate development routes for `/status/503` and `/delay/10000` (timeout 1000ms), issue their own keys, and repeat the masked-key test: expect 503 upstream response and 504 deadline respectively. Stop only the local sample process and retry an enabled route: expect 502; restore it afterward. Do not interrupt Neon/Upstash.
 
 Tests use real loopback sockets and isolated store doubles, not live accounts. They cover forwarding/status/path/query, credential failures and associations, route states/methods, header redaction, chunked bodies/overflow, response policy, timeouts/cancellation, connection errors, DB failure, and SSRF/traversal rejection. The three existing opt-in PostgreSQL tests remain skipped without TEST_DATABASE_URL. Live Catalog HTTP testing with a real secret and interactive frontend verification remain manual. No schema/migration command is required in Phase 5. For 502 check the local sample listener; for 503 run `npm.cmd run test:services`; for 504 compare configured timeout with the sample delay. Study HTTP streams/backpressure, bearer credentials, request admission, absolute deadlines, and destination allowlists. Next task is gateway rate limiting, only when requested.
+
+### Exact PowerShell: existing Catalog at five requests per minute
+
+Run `npm.cmd run dev`. In Routes confirm Catalog is enabled, GET is selected, and its rate limit is 5. Use its UUID and its privately stored, unrevoked route key below. The warm-up checks headers then waits for a fresh minute so earlier requests do not affect the six-request demonstration. This script prints only statuses and rate metadata. Never enable shell tracing or print the header variable. Replace port 4000 only if your API_PORT differs.
+
+```powershell
+$catalogId = [Guid]::Parse((Read-Host 'Catalog route UUID'))
+$catalogUri = 'http://127.0.0.1:4000/gateway/' + $catalogId.ToString()
+$privateKey = Read-Host 'Privately stored Catalog key' -AsSecureString
+$keyBuffer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($privateKey)
+try {
+    $catalogHeaders = @{ 'X-API-Key' = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyBuffer) }
+    function Invoke-CatalogProbe {
+        try {
+            $reply = Invoke-WebRequest -UseBasicParsing -Uri $catalogUri -Headers $catalogHeaders
+            $status = [int]$reply.StatusCode
+            $metadata = $reply.Headers
+        } catch {
+            if (-not $_.Exception.Response) { throw 'Gateway unreachable. Check the local API.' }
+            $status = [int]$_.Exception.Response.StatusCode
+            $metadata = $_.Exception.Response.Headers
+        }
+        [pscustomobject]@{
+            Status = $status
+            Limit = $metadata['RateLimit-Limit']
+            Remaining = $metadata['RateLimit-Remaining']
+            ResetSeconds = $metadata['RateLimit-Reset']
+            RetryAfter = $metadata['Retry-After']
+        }
+    }
+    $warmup = Invoke-CatalogProbe
+    if ($warmup.Status -notin @(200,429)) { throw 'Catalog probe failed. Check route/key state and service connectivity.' }
+    Start-Sleep -Seconds ([int]$warmup.ResetSeconds + 1)
+    $results = @(1..6 | ForEach-Object { Invoke-CatalogProbe })
+    $results | Format-Table
+    Start-Sleep -Seconds ([int]$results[-1].ResetSeconds + 1)
+    Invoke-CatalogProbe | Format-Table
+} finally {
+    if ($catalogHeaders) { $catalogHeaders.Clear() }
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyBuffer)
+    $privateKey.Dispose()
+    Remove-Variable catalogHeaders, privateKey, keyBuffer -ErrorAction SilentlyContinue
+    Remove-Item Function:\Invoke-CatalogProbe -ErrorAction SilentlyContinue
+}
+```
+
+Expected: five HTTP 200 responses with Remaining 4,3,2,1,0, then HTTP 429 with Remaining 0 and matching Reset/Retry-After. After the final wait, HTTP 200 with Remaining 4. Another key for Catalog has its own five slots. Concurrent callers sharing your key consume the same allowance, so close other testers. Missing/invalid keys return 401 without consuming valid-key quotas. Managed strings cannot be guaranteed zeroed, but the script clears header references and the unmanaged buffer and never passes secrets in process arguments or URLs.
+
+For 429 wait Retry-After rather than retrying in a loop. For 503 run `npm.cmd run test:services` and check Redis connectivity privately; do not flush Redis or weaken fail-closed behavior. Existing pg TLS-mode warning is unchanged. Study Redis Lua atomicity, fixed-window boundary bursts, TTL/absolute expiry, Redis server time, and fail-closed admission. No migration command is needed. Browser checks and this live Catalog sequence remain manual; real Redis concurrency/independence/expiry is exercised by test:services with isolated short test windows (production always uses 60 seconds).

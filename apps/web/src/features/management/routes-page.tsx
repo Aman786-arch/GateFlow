@@ -52,7 +52,7 @@ export function RoutesPage({ gatewayOrigin }: { gatewayOrigin: string }) {
     } catch (failure) { setError(messageOf(failure)); } finally { setBusy(false); }
   }
   return <main className="workspace-page">
-    <div><p className="eyebrow">Workspace configuration</p><h1 className="page-title">Routes</h1><p className="page-description">Configure paths within operator-approved services. Local forwarding is available. Gateway rate limits are not enforced yet; keep this instance private.</p></div>
+    <div><p className="eyebrow">Workspace configuration</p><h1 className="page-title">Routes</h1><p className="page-description">Configure paths within operator-approved services. Local forwarding is available. Each key has an independent fixed-minute quota. For Catalog at 5/minute, send six requests: the sixth returns 429; wait for Retry-After before retrying.</p></div>
     <Card className="p-5 sm:p-6"><h2 className="text-lg font-semibold">{editing ? "Edit route" : "Create route"}</h2>
       {serviceError && <p role="alert" className="mt-3 text-sm text-destructive">{serviceError} Reload this page to retry loading services.</p>}
       <form ref={form} onSubmit={save} className="mt-5 space-y-5" aria-busy={busy} aria-describedby="route-error">

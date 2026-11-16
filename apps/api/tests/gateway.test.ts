@@ -7,6 +7,8 @@ import { createApp } from "../src/app.js";
 import { createLogger } from "../src/lib/logger.js";
 import type { GatewayRoute, GatewayKey, GatewayStore } from "../src/modules/gateway/store.js";
 import type { GatewayTarget } from "../src/modules/gateway/http.js";
+import type { GatewayLimiter } from "../src/modules/gateway/limiter.js";
+import { AppError } from "../src/lib/errors.js";
 
 let upstream: Server;
 let port: number;
@@ -32,15 +34,15 @@ beforeAll(async () => {
 });
 afterAll(async () => { upstream.closeAllConnections(); await new Promise<void>((resolve) => upstream.close(() => resolve())); });
 
-function fixture(path = "/echo") {
+function fixture(path = "/echo", limiter: GatewayLimiter = async () => ({ allowed: true, limit: 5, remaining: 4, reset: 60 })) {
   const raw = `gf_live_${randomBytes(32).toString("hex")}`;
-  const route: GatewayRoute = { id: randomUUID(), ownerId: randomUUID(), path, upstreamServiceId: "sample-catalog", methods: ["GET", "POST", "HEAD"], timeoutMs: 1000, enabled: true, archivedAt: null };
+  const route: GatewayRoute = { id: randomUUID(), ownerId: randomUUID(), path, upstreamServiceId: "sample-catalog", methods: ["GET", "POST", "HEAD"], timeoutMs: 1000, rateLimitPerMinute: 5, enabled: true, archivedAt: null };
   const key: GatewayKey = { routeId: route.id, ownerId: route.ownerId, expiresAt: new Date(Date.now() + 60000), revokedAt: null };
   const store: GatewayStore = { route: async (id) => id === route.id ? route : null, key: async (hash) => hash === createHash("sha256").update(raw).digest("hex") ? key : null };
   const target: GatewayTarget = { id: "sample-catalog", baseUrl: `http://127.0.0.1:${port}`, allowedAddress: "127.0.0.1", methods: ["GET", "POST", "HEAD"], allowsPath: (value) => ["/echo", "/echo/child", "/error", "/slow", "/redirect", "/html", "/large", "/chunked-large"].includes(value) };
   let logs = "";
   const sink = new Writable({ write(chunk, _encoding, done) { logs += String(chunk); done(); } });
-  const app = createApp({ logger: createLogger("info", sink), probes: { postgres: async () => {}, redis: async () => {} }, gateway: { store, catalog: [target] } });
+  const app = createApp({ logger: createLogger("info", sink), probes: { postgres: async () => {}, redis: async () => {} }, gateway: { limiter, store, catalog: [target] } });
   return { app, route, key, raw, store, target, logs: () => logs, get: (suffix = "") => request(app).get(`/gateway/${route.id}${suffix}`).set("X-API-Key", raw) };
 }
 async function chunked(body: string) {
@@ -57,6 +59,22 @@ async function chunked(body: string) {
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 }
 describe("real socket gateway", () => {
+  it("limits before forwarding, exposes consistent headers, and skips invalid credentials", async () => {
+    let calls = 0;
+    const f = fixture("/echo", async (_route, hash, limit) => {
+      expect(hash).toMatch(/^[a-f0-9]{64}$/); expect(limit).toBe(5);
+      calls++; return { allowed: calls <= 5, limit, remaining: Math.max(0, 5-calls), reset: 30 };
+    });
+    await request(f.app).get(`/gateway/${f.route.id}`).set("X-API-Key", "invalid"); expect(calls).toBe(0);
+    for (let i=0;i<5;i++) expect((await f.get()).status).toBe(200);
+    const before = hits; const denied = await f.get();
+    expect(denied.status).toBe(429); expect(hits).toBe(before);
+    expect(denied.headers).toMatchObject({ "ratelimit-limit": "5", "ratelimit-remaining": "0", "ratelimit-reset": "30", "retry-after": "30" });
+  });
+  it("fails closed when Redis admission fails", async () => {
+    const f = fixture("/echo", async () => { throw new AppError(503, "RATE_LIMIT_UNAVAILABLE", "Gateway admission is temporarily unavailable."); });
+    const before = hits; expect((await f.get()).status).toBe(503); expect(hits).toBe(before);
+  });
   it("forwards configured path, permitted suffix, query bytes and status", async () => {
     const f = fixture(); const response = await f.get("/child?q=hello%20world&q=two");
     expect(response.status).toBe(200); expect(response.body.path).toBe("/echo/child?q=hello%20world&q=two");

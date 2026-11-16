@@ -56,7 +56,7 @@ export function KeysPage({ initialRouteId = "" }: { initialRouteId?: string }) {
     catch { setCopyState("Clipboard access failed. Select and copy the secret manually before closing."); }
   }
   return <main className="workspace-page">
-    <div><p className="eyebrow">Route credentials</p><h1 className="page-title">API Keys</h1><p className="page-description">Issue a separate key for one owned route. Only the creation response reveals the secret. Use keys with the local gateway endpoint shown on Routes. Gateway rate limiting is still pending.</p></div>
+    <div><p className="eyebrow">Route credentials</p><h1 className="page-title">API Keys</h1><p className="page-description">Issue a separate key for one owned route. Only the creation response reveals the secret. Use keys with the local gateway endpoint shown on Routes. Each key has its own route-configured requests-per-minute quota.</p></div>
     <Card className="p-5 sm:p-6"><h2 className="text-lg font-semibold">Create API key</h2>
       <form onSubmit={create} className="mt-5 space-y-5" aria-busy={busy} aria-describedby="key-error">
         <fieldset disabled={busy} className="grid gap-5 md:grid-cols-3">
