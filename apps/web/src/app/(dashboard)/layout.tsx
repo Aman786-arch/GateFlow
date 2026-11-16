@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { currentUserSchema } from "@gateflow/contracts";
 import { SessionBoundary, LogoutButton } from "@/features/auth/session-boundary";
-import { DashboardNav } from "@/components/dashboard-nav";
+import { DashboardNav, WorkspaceBreadcrumb } from "@/components/dashboard-nav";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +19,5 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (response.status === 401) redirect("/login");
   if (!response.ok) throw new Error("Your session could not be verified. Try again shortly.");
   const { data: { user } } = currentUserSchema.parse(await response.json());
-  return <SessionBoundary userId={user.id}><div className="min-h-screen lg:grid lg:grid-cols-[224px_1fr]"><DashboardNav /><div className="min-w-0"><header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3"><p className="min-w-0 break-all text-sm text-muted-foreground">Signed in as <span className="text-foreground">{user.email}</span></p><LogoutButton /></header>{children}</div></div></SessionBoundary>;
+  return <SessionBoundary userId={user.id}><div className="min-h-screen lg:grid lg:grid-cols-[232px_minmax(0,1fr)]"><DashboardNav /><div className="min-w-0"><header className="shell-header"><WorkspaceBreadcrumb /><div className="flex min-w-0 flex-wrap items-center gap-4"><span className="max-w-60 break-all text-xs text-muted-foreground">{user.email}</span><LogoutButton /></div></header>{children}</div></div></SessionBoundary>;
 }
