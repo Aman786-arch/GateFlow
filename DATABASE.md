@@ -1,0 +1,300 @@
+# GateFlow — Database and Redis design
+
+Status: revised initial data plan, 2026-11-16. [ARCHITECTURE.md](ARCHITECTURE.md) defines runtime behavior; [PRD.md](PRD.md) defines acceptance criteria.
+
+## Reduced initial scope
+
+Start with User/Session schema and a reviewed baseline migration in the foundation; auth handlers arrive next. Add ApiRoute/ApiKey/RequestEvent when their features are implemented. Keep the upstream catalog in server-only configuration initially; UpstreamService/UpstreamHealth tables and synchronization are deferred. Preserve ownership foreign keys and key/session hashes.
+
+Replace advanced event batching with simple bounded-time inserts. Defer automatic cleanup, complex quotas/row-lock count enforcement, health history, p95, and advanced bucket analytics. Basic counts/mean/5xx ratio still use real records and the response-population definitions below. Manual local data cleanup will be documented when request records exist; do not promise automatic seven-day retention. Redis remains real and atomic; no in-memory replacement is permitted. The detailed future schema below is a reference, not a requirement to create all tables now.
+
+## 1. Storage responsibilities
+
+PostgreSQL is the source of truth for accounts, sessions, route configuration, API-key digests, recorded gateway events, and latest health results. Redis stores short-lived atomic admission counters only. Losing Redis counters does not delete configuration; it can reset the active allowance. No auth or route cache is planned, so committed revocation is visible to subsequent admissions.
+
+Use UUID primary keys for domain entities, timestamptz timestamps in UTC, snake_case SQL names via Prisma mappings, and camelCase TypeScript fields. Serialize UUIDs/timestamps as strings. Never serialize a full Prisma entity to the client: use explicit safe DTO projections.
+
+## 2. Relationships
+
+```mermaid
+erDiagram
+    USER ||--o{ SESSION : has
+    USER ||--o{ API_ROUTE : owns
+    UPSTREAM_SERVICE ||--o{ API_ROUTE : selected_by
+    UPSTREAM_SERVICE ||--o| UPSTREAM_HEALTH : has_latest
+    API_ROUTE ||--o{ API_KEY : authorizes
+    API_ROUTE ||--o{ REQUEST_EVENT : records
+    API_KEY o|--o{ REQUEST_EVENT : identifies_when_valid
+
+    USER {
+        uuid id PK
+        text email UK
+        text password_hash
+        timestamptz created_at
+    }
+    SESSION {
+        uuid id PK
+        uuid user_id FK
+        char64 token_hash UK
+        timestamptz expires_at
+        timestamptz revoked_at
+    }
+    UPSTREAM_SERVICE {
+        text id PK
+        text display_name
+        boolean enabled
+        text config_version
+    }
+    API_ROUTE {
+        uuid id PK
+        uuid owner_id FK
+        text upstream_service_id FK
+        text name
+        text_array methods
+        integer rate_limit_per_minute
+        integer timeout_ms
+        boolean enabled
+        timestamptz archived_at
+    }
+    API_KEY {
+        uuid id PK
+        uuid owner_id FK
+        uuid route_id FK
+        char64 key_hash UK
+        text display_prefix
+        timestamptz expires_at
+        timestamptz revoked_at
+    }
+    REQUEST_EVENT {
+        uuid id PK
+        uuid owner_id FK
+        uuid route_id FK
+        uuid api_key_id FK
+        timestamptz started_at
+        timestamptz finished_at
+        integer http_status
+        boolean response_completed
+        float duration_ms
+        text outcome
+    }
+    UPSTREAM_HEALTH {
+        text service_id PK,FK
+        text config_version
+        text status
+        timestamptz checked_at
+        float duration_ms
+    }
+```
+
+The diagram is conceptual. Composite foreign keys described below enforce that denormalized owner/route/key values cannot disagree. Nullable API-key attribution means invalid credentials are never saved as identifiers.
+
+## 3. Tables and fields
+
+### User → users
+
+| Field | SQL type / rule | Purpose |
+| --- | --- | --- |
+| id | uuid, PK | Stable account identifier |
+| email | varchar(254), unique, not null | Trimmed/lowercased application convention; no provider-specific dot/plus rewriting |
+| passwordHash | text, not null | Versioned scrypt parameters, random salt, and derived hash; never plaintext |
+| displayName | varchar(80), nullable | Optional dashboard identity |
+| createdAt / updatedAt | timestamptz, not null | Creation/update timestamps |
+
+Enforce canonical email at the database boundary with a CHECK that it equals lower(trim(email)); the application also performs syntax/length validation. This prevents case-variant duplicates through normal writes. Account deletion is not an MVP API. Operator password reset updates the hash and revokes sessions in one transaction; do not ship a default admin password.
+
+### Session → sessions
+
+| Field | SQL type / rule | Purpose |
+| --- | --- | --- |
+| id | uuid, PK | Internal row identifier, not the bearer token |
+| userId | uuid, FK users.id, not null | Authenticated account |
+| tokenHash | char(64), unique, not null | Lowercase hex SHA-256 of 32 random token bytes |
+| createdAt | timestamptz, not null | Session issuance |
+| expiresAt | timestamptz, not null | Absolute 24-hour expiry |
+| revokedAt | timestamptz, nullable | Logout/operator revocation |
+
+Require expiresAt > createdAt. Authentication requires tokenHash match, revokedAt IS NULL, and expiresAt > now. Hash uniqueness provides fast point lookup; do not persist raw tokens, IP addresses, or user-agent strings. Purge expired/revoked sessions after a short cleanup grace period (24 hours). Sessions have no sliding writes per request.
+
+### UpstreamService → upstream_services
+
+| Field | SQL type / rule | Purpose |
+| --- | --- | --- |
+| id | varchar(64), PK | Stable operator-defined slug, e.g. `sample-catalog` |
+| displayName | varchar(100), not null | Safe service label |
+| description | varchar(240), nullable | Explains sample data and supported behavior |
+| enabled | boolean, default false | Operator controls new and existing route availability |
+| configVersion | varchar(64), not null | Fingerprint of non-secret destination policy; invalidates old health observations |
+| createdAt / updatedAt | timestamptz, not null | Catalog synchronization timestamps |
+
+This table is a synchronized catalog projection, not a user-editable URL registry. Actual scheme/host/port/base path, approved address ranges, health path, and method policy live in server-only operator configuration. GET /upstreams derives safe allowed methods/path guidance from that configuration. On startup, sync configured IDs and disable missing IDs rather than deleting rows. Startup/readiness fails if the catalog is invalid or cannot synchronize. An unknown/missing runtime entry fails closed even if a stale DB row says enabled.
+
+### ApiRoute → api_routes
+
+| Field | SQL type / rule | Purpose |
+| --- | --- | --- |
+| id | uuid, PK | Immutable gateway namespace `/gateway/{id}/...` |
+| ownerId | uuid, FK users.id, not null | Sole owner |
+| upstreamServiceId | varchar(64), FK upstream_services.id, not null | Approved destination |
+| name | varchar(80), not null | Human label; need not be globally unique |
+| description | varchar(240), nullable | Optional context |
+| methods | text[], not null | Nonempty unique subset of approved methods |
+| rateLimitPerMinute | integer, default 60, CHECK 1–120 | Per-key limit inherited by every key on this route |
+| timeoutMs | integer, default 5000, CHECK 1000–10000 | Total request budget |
+| enabled | boolean, default true | New-admission switch |
+| archivedAt | timestamptz, nullable | Soft deletion; archive implies disabled |
+| createdAt / updatedAt | timestamptz, not null | Audit timestamps for configuration |
+
+Unique (id, ownerId) supports ownership-preserving composite foreign keys. CHECK methods is a nonempty subset of GET/HEAD/POST/PUT/PATCH/DELETE; Zod deduplicates/rejects duplicates and enforces the selected service's method policy. CHECK archivedAt IS NULL OR enabled = false. No editable host, prefix regex, forwarded secret, or arbitrary upstream URL field exists.
+
+Allow at most 10 non-archived routes per owner. Serialize create operations by locking the owner row while checking the count/inserting. Quotas are transaction rules, not a race-prone count-before-write. Editing upstream selection revalidates all methods. Route ID, owner ID, and creation time are immutable.
+
+### ApiKey → api_keys
+
+| Field | SQL type / rule | Purpose |
+| --- | --- | --- |
+| id | uuid, PK | Safe key record identifier |
+| ownerId | uuid, not null | Must match route owner |
+| routeId | uuid, not null | Exactly one authorized route |
+| name | varchar(80), not null | Human-readable purpose |
+| keyHash | char(64), unique, not null | SHA-256 digest of full canonical key string |
+| displayPrefix | varchar(24), not null | Small non-secret prefix for identification; never enough to authenticate |
+| createdAt | timestamptz, not null | Issuance time |
+| expiresAt | timestamptz, not null | Default 30 days; configurable 1–90 days |
+| revokedAt | timestamptz, nullable | Permanent revocation marker |
+
+Composite FK (routeId, ownerId) references api_routes(id, ownerId). Unique (id, routeId, ownerId) supports safe attribution from events. CHECK expiresAt > createdAt. No reversible key ciphertext, key suffix sufficient to reconstruct a key, or independently editable key rate limit.
+
+Allow at most five currently unrevoked/unexpired keys per route. Serialize key issuance against the route row, verify its owner and non-archived state, check count, and insert. Route archive locks the same row, disables/archives it, and revokes its unrevoked keys transactionally. Revocation is idempotent. Revoked records remain for historical attribution; do not hard-delete in the MVP. Future bounded cleanup can remove unreferenced expired metadata.
+
+Do not update lastUsedAt on every request. Derive recent observed usage from retained events if needed and label it 'last observed in retained logs'; durable lifetime last-used information is deferred.
+
+### RequestEvent → request_events
+
+| Field | SQL type / rule | Purpose |
+| --- | --- | --- |
+| id | uuid, PK | Server-generated request ID; same ID returned to client; retry deduplication key |
+| ownerId / routeId | uuid, not null | Composite FK to route ownership |
+| apiKeyId | uuid, nullable | Set only after successful credential verification |
+| source | enum `gateway`, default gateway | Actual gateway requests only; no production seed source |
+| method | varchar(16), not null | Validated method label; unexpected tokens use a safe bounded category |
+| routeLabel | varchar(128), not null | Configured label snapshot, e.g. `Catalog`; never raw request path |
+| startedAt / finishedAt | timestamptz, not null | Wall-clock timestamps of receipt/terminal event |
+| durationMs | double precision, not null, CHECK >=0 | Monotonic elapsed time; wall-clock adjustments do not define duration |
+| httpStatus | smallint, nullable, CHECK 100–599 | Actual committed response status, or null if none was sent |
+| upstreamStatus | smallint, nullable, CHECK 100–599 | Original upstream status if received |
+| responseCompleted | boolean, not null | Whether the downstream response finished successfully at the HTTP transport layer |
+| outcome | enum, not null | `completed`, `rejected`, `timeout`, `upstream_error`, `client_aborted`, `request_too_large`, `response_too_large`, `dependency_unavailable` |
+| errorCode | varchar(64), nullable | Allowlisted application category, never raw exception text |
+| requestBytes / responseBytes | bigint, nullable, CHECK >=0 | Observed forwarded byte counts; partial counts allowed on interrupted streams |
+| recordedAt | timestamptz, not null, default now | Event insertion time for lag/freshness diagnostics |
+
+An upstream HTTP 500 can have outcome=completed because transport completed; its HTTP status still counts as a server error. A timeout after a partial HTTP 200 has responseCompleted=false and outcome=timeout; never rewrite its history as an HTTP 504 that was not sent. CHECK responseCompleted implies httpStatus is not null. Do not require finishedAt >= startedAt at the SQL level: clock corrections can occur; monotonic duration is authoritative.
+
+Composite FK (routeId, ownerId) references api_routes(id, ownerId). When apiKeyId is non-null, composite FK (apiKeyId, routeId, ownerId) references api_keys(id, routeId, ownerId). Enforce optional composite relation semantics carefully in Prisma/migration SQL. Known-route unauthenticated requests have a null apiKeyId; unknown routes and pre-admission ingress rejections are not inserted here.
+
+Do not persist headers, cookies, body snippets, query strings, full URLs, IPs, user agents, raw key prefixes submitted by callers, or dynamic path suffixes. This deliberate omission limits debugging depth and reduces accidental secret/PII retention. API serialization converts bigint byte counts to safe strings if included.
+
+### UpstreamHealth → upstream_health
+
+| Field | SQL type / rule | Purpose |
+| --- | --- | --- |
+| serviceId | varchar(64), PK/FK upstream_services.id | One latest observation per service |
+| configVersion | varchar(64), not null | Catalog version actually probed |
+| status | enum `healthy`, `unhealthy`, `unknown`, not null | Recorded probe state |
+| checkedAt | timestamptz, nullable | Time the check completed |
+| durationMs | double precision, nullable, CHECK >=0 | Check latency |
+| httpStatus | smallint, nullable | Response status if received |
+| errorCode | varchar(64), nullable | Safe timeout/connection/policy category |
+| updatedAt | timestamptz, not null | Last update |
+
+No row, a version mismatch, or checkedAt older than 90 seconds is presented as unknown/stale regardless of stored status. Health is shared by service but visible only through services selected by the current user's non-archived routes. Do not expose a global list of other users' routes. No historical probes or uptime percentage in the MVP.
+
+## 4. Indexes and query plans
+
+| Table | Index | Query it supports |
+| --- | --- | --- |
+| users | UNIQUE(email) | Login/duplicate account check |
+| sessions | UNIQUE(token_hash) | Session validation |
+| sessions | (user_id), (expires_at), partial (revoked_at) WHERE revoked_at IS NOT NULL | Revoke-all and bounded cleanup |
+| upstream_services | PK(id) | Catalog lookup; no extra index initially |
+| api_routes | UNIQUE(id, owner_id) | Composite FK and ownership lookup |
+| api_routes | (owner_id, created_at DESC, id DESC) | Owner's route list |
+| api_routes | (upstream_service_id) | Catalog-disable checks and health association |
+| api_keys | UNIQUE(key_hash) | Gateway credential lookup |
+| api_keys | UNIQUE(id, route_id, owner_id) | Composite event attribution FK |
+| api_keys | (owner_id, created_at DESC, id DESC), (route_id, created_at DESC) | Key list, route issuance/revocation |
+| request_events | (owner_id, started_at DESC, id DESC) | Tenant log cursor/time filtering and aggregate range |
+| request_events | (owner_id, route_id, started_at DESC, id DESC) | Route-specific logs/analytics |
+| request_events | (started_at) | Time-based retention batches |
+| request_events | (api_key_id, started_at DESC) WHERE api_key_id IS NOT NULL | Key filter and retained last observation |
+| upstream_health | PK(service_id) | Latest health lookup |
+
+PostgreSQL does not automatically create indexes for every foreign key. Add only the indexes justified above; verify EXPLAIN (ANALYZE, BUFFERS) using a disposable test dataset. An extra (owner_id, http_status, started_at) index is deferred until status filtering is demonstrably slow. No partitions/materialized views in the MVP.
+
+Use stable log cursors containing (startedAt, id), validated as data; order by both descending. Include owner and requested filters in every query, and use `< (cursorTime, cursorId)` semantics for the next page. Limit to 100. Parameterize all values, including dates, status filters, and bucket parameters; allowlist SQL identifiers/interval choices. Never interpolate an arbitrary sort key into raw SQL.
+
+## 5. Analytics definitions
+
+All values derive from retained gateway events whose owner matches the session and whose startedAt lies in [from, to). The optional route filter must also be owned. Windows default to the last 24 hours, with maximum seven days. Buckets use UTC boundaries; UI displays the chosen timezone explicitly.
+
+| Metric | Definition |
+| --- | --- |
+| Recorded requests | COUNT(*) of selected events, including known-route rejects and interrupted requests |
+| Completed responses | COUNT where responseCompleted=true |
+| HTTP 5xx errors | COUNT where responseCompleted=true AND httpStatus BETWEEN 500 AND 599 |
+| Error rate | 100 × HTTP 5xx errors / completed responses; null when denominator=0 |
+| 4xx / 429 | Separate completed-response counts; not added to the 5xx error-rate numerator |
+| Mean duration | AVG(durationMs) for responseCompleted=true; null without samples |
+| p95 duration | percentile_cont(0.95) within ordered durationMs for the same completed-response population; null without samples |
+| Interrupted requests | COUNT where responseCompleted=false; show outcome breakdown separately |
+| Requests per bucket | COUNT(*) grouped by fixed bucket; genuine empty buckets are zero |
+| Status distribution | Completed response status classes; interrupted requests have a separate category |
+
+Duration includes gateway admission and upstream time; it is neither upstream-only latency nor a performance benchmark. Show sample count; a p95 from very few samples is not a reliability statement. Show known recording degradation, last refresh, and retention boundary. Requests dropped before persistence cannot be counted accurately after a crash; never claim chart completeness.
+
+Initial telemetry queue: 1,000 events, 100-event batches, one-second flush, at most three attempts per batch within a bounded retry budget. Insert with unique-ID conflict handling to prevent duplicates if a commit acknowledgment is lost. Do not let the retry path grow a second unbounded queue. Queue age/drop/flush counters are process-local operational state, not a replacement ledger.
+
+## 6. Redis keys and expiry
+
+Namespace: `gf:{environment}:...`; tests add a unique run ID. The braces below are illustrative placeholders except the explicitly documented Redis hash tag. Never store credentials or full IPs in Redis keys.
+
+| Pattern | Value / TTL | Purpose |
+| --- | --- | --- |
+| `gf:<env>:rl:{route:<routeId>}:key:<keyId>` | Hash {windowStartMs, count}; expire at window end plus 1 second | Per-key admission count |
+| `gf:<env>:rl:{route:<routeId>}:total` | Same shape/expiry | Route-wide admitted-request safety cap |
+| `gf:<env>:ingress:<ipDigest>` | Fixed-window count/state; 61-second maximum live window | Gateway pre-auth abuse guard |
+| `gf:<env>:auth:ip:<ipDigest>` | Fixed-window count/state; 10-minute window + 1 second | Initial 20 login/register attempts per 10 minutes per IP |
+| `gf:<env>:auth:account:<emailDigest>` | Fixed-window count/state; 10-minute window + 1 second | Initial 10 login attempts per 10 minutes per normalized account |
+| `gf:<env>:management:<userId>` | Fixed-window count/state; 61-second maximum live window | Initial 120 authenticated management requests/minute |
+
+For route admission, literal Redis hash tag `{route:<routeId>}` puts the two keys in one slot if a future cluster is used. This does not imply cluster support today. IP/email identifiers are HMAC-SHA256 with an environment-specific secret and UTC date included in the input; do not use reversible strings or unsalted hashes for these low-entropy identifiers. A midnight digest change resets the corresponding guard; acceptable for the demonstration, not a strict rolling quota.
+
+### Atomic gateway admission algorithm
+
+One short Lua script accepts the two keys and validated limits:
+
+1. Read Redis TIME, compute the 60-second window start/end.
+2. Read key and route state; treat state from a previous window as count zero.
+3. If either count is at its limit, return denied, the limiting dimension, remaining=0, and the current window's reset time. Do not increment admitted counts on denial.
+4. Otherwise increment both counts and set both expirations to the window end plus one second, atomically.
+5. Return allowed, the effective remaining allowance, and reset time. Construct Retry-After from this same clock on rejection.
+
+The ingress guard and login guards count attempts, not successes. Separate IP/account scripts may conservatively consume one budget when another rejects; every individual counter/update/expiry must still be atomic. Do not implement cross-slot multi-key assumptions for authentication guards.
+
+Use EVALSHA with bounded EVAL fallback after NOSCRIPT, including after Redis restart. The script is short and does not scan arbitrary keys. Handle Redis unavailable, timeouts, and memory errors as failed admission (503). Configure a finite Redis command timeout and `noeviction` with an operator memory budget; eviction silently forgetting counters would weaken enforcement. Do not log Redis URLs or auth secrets.
+
+Use consistent headers: Limit is the currently constraining policy limit, Remaining is the minimum remaining allowance across key/route policies, Reset is seconds until reset, and Retry-After is the same rounded-up seconds on a 429. Document these fields as GateFlow's contract rather than claiming conformance to an unverified evolving header standard.
+
+Concurrency tests must use real Redis and verify boundary expiry, no more than L admissions among simultaneous requests, two keys sharing the route cap, mid-window policy changes, restart/NOSCRIPT handling, and fail-closed behavior. Lowering a limit uses existing counts immediately; increasing it adds allowance. Revoking a key needs no Redis deletion: PostgreSQL rejects it before its counter is consulted.
+
+## 7. Migrations, retention, and operational safety
+
+Create versioned Prisma migrations after approval; add explicit SQL for CHECK constraints, partial indexes, and composite relations if Prisma cannot express the required semantics. Review generated SQL. Use migrate dev only against a disposable local development database; use migrate deploy in CI/deployment. Never use db push as the shared/deployed schema workflow and never reset a populated database without explicit authorization.
+
+Use restrict/no-action delete behavior for route/key/event relationships; archive/revoke is the normal lifecycle. User deletion is deferred so it cannot accidentally cascade away observability history. Internal cleanup deletes events older than seven days by startedAt in bounded batches, then expired/revoked sessions under their cleanup policy. No blanket FLUSHDB/FLUSHALL or unbounded DELETE in shared environments.
+
+Seed the trusted-service projection and optional explicitly requested demo account/configuration only. Secrets must be generated/provided outside tracked seed source. Test suites may insert synthetic event fixtures into uniquely isolated databases/namespaces. Local examples never seed dashboard traffic.
+
+Capacity planning starts with measurement: retained events = admitted/rejected recorded events per day × 7; disk includes row overhead plus all indexes. Rate caps are not a storage-size estimate. Start with indexed raw events and monitor row counts/table size; lower retention/operator traffic ceilings before adding partitions or an analytics service.
+
+PostgreSQL volumes must survive container recreation. Before hosted use, document and test a backup/restore against a separate database and restrict DB/Redis network access. Redis persistence is optional for transient limits; losing/restarting it resets allowances. This is acceptable only as a documented portfolio limitation.

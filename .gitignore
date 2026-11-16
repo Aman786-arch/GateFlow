@@ -1,0 +1,17 @@
+node_modules/
+.npm-cache/
+.env
+.env.*
+!.env.example
+!.env.test.example
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+apps/api/src/generated/
+*.log
+.DS_Store
+Thumbs.db
+.tmp/
+playwright-report/
+test-results/

@@ -1,0 +1,249 @@
+# GateFlow — Implementation roadmap
+
+Revised 2026-11-16. Implementation is approved. Current assignment: project foundation only. The user's 8–12 focused-hour overall MVP target supersedes the expanded estimates and gates below; it is not a completion guarantee.
+
+## Current reduced roadmap (authoritative)
+
+| Phase | Target slice | Completion evidence |
+| --- | --- | --- |
+| Foundation — current | Workspaces, Next/Express, shared contracts, Prisma/Redis configuration, Compose, sample upstream, safe errors/logs, readiness, shell, tests, README | Lint/types/tests/build and local HTTP smoke; explicitly record Docker-dependent checks as blocked |
+| Authentication | Login/register/logout, hashed passwords/sessions, protected shell, ownership helpers | Auth lifecycle, cookie/Origin protection, two-user isolation tests |
+| Gateway vertical slice | Owned routes/hashed revocable keys, predefined destinations, proxy, time/byte bounds, atomic Redis limits | Real request, revoked/wrong-route key, SSRF restrictions, concurrent real-Redis limit tests |
+| Basic observability and tester | Simple sanitized event inserts, actual counts/mean/error rate, request tester | Send requests and observe persisted records/metrics; no seed traffic |
+| Finish | Responsive UI, meaningful regression checks, clean local setup and demo instructions | Manual complete journey and honest verification notes |
+
+Deferred: event batching/advanced retry queues, retention timers, complex quotas, extensive health monitoring, advanced analytics/p95, CI/hosting/production infrastructure. Security boundaries remain mandatory. Stop after the foundation in this assignment; subsequent slices need a subsequent task, not automatic execution.
+
+Foundation verification results and exact commands are maintained in README.md. The expanded reference below is retained for future development, not the initial implementation schedule or release checklist. Its old approval/Node 24/health/telemetry/80–130 hour requirements are superseded by this section and the revised user brief.
+
+## 1. Sequence and priorities
+
+P0 = required for the functional/safe MVP. P1 = required to finish the usable portfolio demonstration after the gateway works. P2 = optional future enhancement. P1 is not a substitute for unfinished P0 security behavior.
+
+```mermaid
+flowchart TD
+    P0[0: Review plan and approve implementation] --> P1[1: Environment and compatibility proof]
+    P1 --> P2[2: Persistence and authentication]
+    P2 --> P3[3: Routes and API keys]
+    P3 --> P4[4: Protected proxy and atomic limits]
+    P4 --> P5[5: Request records and analytics API]
+    P4 --> P6[6: Upstream health and lifecycle]
+    P5 --> P7[7: Connected dashboard and tester]
+    P6 --> P7
+    P7 --> P8[8: Verification and local portfolio delivery]
+    P8 --> P9[9: Optional hosting with explicit authorization]
+```
+
+Build UI shell/login/forms alongside the feature they expose, but postpone chart polish until actual events exist. First useful milestone: one authenticated user creates a route/key and forwards a real request with a tested rate limit. This is an intermediate milestone, not the completed MVP.
+
+Estimated implementation effort is roughly 80–130 focused hours (the phase ranges sum to 80–126) plus environment setup, debugging, and learning contingency. A beginner may need substantially more. No deadline has been supplied, so these are planning ranges, not a delivery promise. If time contracts, defer hosting, cosmetic polish, advanced charts, and all P2 work; do not drop ownership, key hashing, destination restrictions, atomic limits, or honest analytics.
+
+## 2. Phase 0 — Inspection and planning
+
+Priority: P0. Dependencies: user brief. Status: documentation delivered; approval pending.
+
+- [x] Inspect workspace, ancestor instructions, Git state, and available tool versions without installation.
+- [x] Review official compatibility documentation/source metadata and identify version-selection caveats.
+- [x] Write PRD.md, ARCHITECTURE.md, DATABASE.md, DESIGN.md, AGENTS.md, and TASKS.md.
+- [x] Check the six-file scope, local Markdown links, balanced fences, and cross-document requirements; Mermaid rendering and application checks remain unrun.
+- [ ] User approves implementation scope or supplies corrections.
+
+Completion: the six documents are reviewable and mutually consistent. Approval is the final step because the user explicitly requested it for this initial assignment. Later normal tasks do not require repeated approval of routine work already authorized.
+
+Observed blockers to future setup: Docker/Compose not on PATH; container support not verified; Node patch baseline needs selection; npm.ps1 is blocked but npm.cmd works. No Git repository exists. The IDE attachment was unavailable; the conversation contains the complete brief used for planning.
+
+Study: gateway vs reverse proxy, control/data plane responsibilities, HTTP lifecycle, relational data modeling, and threat boundaries.
+
+## 3. Phase 1 — Reproducible foundation and compatibility proof
+
+Priority: P0. Depends on: Phase 0 approval. Estimated effort: 6–10 hours, excluding machine setup problems.
+
+- [ ] Verify a supported Docker/Compose/WSL or alternate Linux container environment; explain any required system installation before making it. Do not silently change OS security settings.
+- [ ] Select patched Node 24.x and npm; verify stable package engines, peers, advisories, and published availability. Update ARCHITECTURE.md with exact versions and evidence.
+- [ ] Initialize Git when authorized by the implementation task; create .gitignore, npm workspace manifests/lockfile, strict TS configs, formatting/lint scripts, and .env.example placeholders.
+- [ ] Scaffold Next App Router/Tailwind/shadcn and the Express app factory/server lifecycle. Keep the UI shell small.
+- [ ] Establish ESM runtime output and shared DTO contract builds; configure Prisma 7's generator, config, and pg adapter.
+- [ ] Add local PostgreSQL/Redis Compose services with healthchecks, persistence, isolated networks, and loopback-only infrastructure port bindings.
+- [ ] Add the controlled sample upstream fixture with JSON/text echo/status/delay/health cases and no credential echoing.
+- [ ] Add Zod environment validation, safe Pino serializers, request IDs, and centralized errors.
+- [ ] Add a minimal CI workflow for install/lint/typecheck/tests/build; extend it as phases add behavior.
+- [ ] Prove Next build, compiled Express startup, Prisma generate/DB connection, Redis script execution, proxy round trip, and Vitest/Supertest compatibility using isolated checks.
+
+Completion: a clean installation has no unexplained peer/engine errors, services start predictably, readiness reflects PostgreSQL/Redis availability, and both apps build. A temporary proxy test fixture must not expose an unprotected application route. Commit no secrets or raw credentials.
+
+Manual verification: follow the new setup README from a fresh shell; use npm.cmd on Windows if needed; start local services; call /healthz/live and /healthz/ready; stop a dependency and observe readiness failure. Document actual commands once scripts exist.
+
+Likely errors: Docker daemon unavailable, unsupported Windows prerequisites, ports occupied, OneDrive file locks, .ps1 policy error, ESM import extension errors, missing generated Prisma client, or pg adapter mismatch. Diagnose the relevant command/output; do not disable type checks or use forced dependency installation.
+
+Study: npm workspaces/lockfiles, ESM, strict TS, environment configuration, Docker networks/volumes, database connection pools, app factory vs server entrypoint.
+
+## 4. Phase 2 — Database migrations and authentication
+
+Priority: P0. Depends on: Phase 1. Estimated effort: 8–12 hours.
+
+- [ ] Implement User/Session schema, canonical email constraint, indexes, and reviewed migrations.
+- [ ] Implement local registration mode and disabled-by-default hosted signup.
+- [ ] Implement bounded asynchronous password hashing/verification and generic login failure behavior.
+- [ ] Implement opaque hashed sessions, expiry, current-user lookup, logout, and safe cookies.
+- [ ] Implement strict Origin/custom-header/JSON protection and exact-origin CORS policy.
+- [ ] Add atomic Redis login IP/account guards and management guard; derive IP only through explicit trusted ingress policy.
+- [ ] Build login/register/protected shell and session-expiry behavior without client-stored bearer tokens.
+- [ ] Add isolated auth integration tests and sentinel-secret logging tests.
+
+Completion: AUTH-01 through AUTH-03 pass; invalid, expired, or revoked sessions fail; login/logout work through the actual browser origin; request logs contain no passwords/cookies/tokens. Protected API handlers enforce auth independently of frontend redirects.
+
+Manual verification: register locally; try duplicate/invalid registration; log in; reload; try an unauthenticated API call; log out and reuse the old cookie in a test client; submit a disallowed-Origin mutation; confirm hosted-mode signup is unavailable.
+
+Likely errors: Secure cookie sent over local HTTP, cookie/path/origin mismatch, database unavailable, password KDF memory pressure, missing custom header, or rate limits during repeated testing.
+
+Study: password hashing vs random-token hashing, cookies/sessions, CSRF vs CORS, runtime validation, unique constraints, authentication vs authorization.
+
+## 5. Phase 3 — Trusted catalog, route management, and keys
+
+Priority: P0. Depends on: Phase 2. Estimated effort: 8–12 hours.
+
+- [ ] Implement and validate the server-only trusted-service catalog; sync safe service projections with disabled defaults/removal behavior.
+- [ ] Implement ApiRoute/ApiKey schema, checks/composite ownership FKs/indexes, and migrations.
+- [ ] Implement route create/list/detail/edit/enable/archive; preserve immutable route IDs and history.
+- [ ] Implement route-bound random key creation, SHA-256 lookup, one-time reveal, expiry, list, and idempotent revocation.
+- [ ] Serialize route/key quota checks and archive/issuance using transactions and row locks.
+- [ ] Build connected route and API-key forms/tables/reveal/revocation flows.
+- [ ] Test two-user ownership across all resource endpoints, including unauthorized key issuance and concurrent quotas.
+
+Completion: ROUTE-01/02, KEY-01/02, and the relevant OWN-01 cases pass. Raw keys cannot be recovered from list/database/logs. Service selection never accepts arbitrary URLs. Archiving revokes keys in the same transaction.
+
+Manual verification: create two accounts and routes; issue a key; dismiss/reopen the reveal and verify it cannot be recovered; expire/revoke a key; attempt cross-account IDs; archive a route; reload to verify persistence.
+
+Likely errors: service not synchronized/enabled, stale form method selection after changing service, quota reached, expired key, or composite FK violations indicating an ownership bug.
+
+Study: bearer capabilities, cryptographic randomness, resource ownership, transactions/row locks, foreign keys, soft deletion, one-time secret UX.
+
+## 6. Phase 4 — Functional protected proxy and rate limits
+
+Priority: P0; highest technical-risk phase. Depends on: Phase 3. Estimated effort: 14–20 hours.
+
+- [ ] Implement literal route-ID resolution and bounded safe suffix/query forwarding.
+- [ ] Implement catalog destination checks, connection-time IP validation, DNS rebinding defenses, narrow sample-service exceptions, and redirect rejection.
+- [ ] Enforce route/key validity on each request and allowed methods/payload policy.
+- [ ] Implement atomic Redis per-key plus route-wide admission using server time, TTL, finite command timeouts, and EVALSHA/NOSCRIPT recovery.
+- [ ] Add pre-auth ingress guard and response rate headers/Retry-After.
+- [ ] Implement streaming proxy, request/response byte caps, credential/hop-by-hop stripping, safe content response policy, and no-store headers.
+- [ ] Enforce absolute deadline, upstream cancellation, correct handling before/after headers, and bounded body/header read deadlines.
+- [ ] Implement structured errors with request IDs and clean listener/agent shutdown.
+- [ ] Test actual sockets/upstream connections, chunked bodies, reset/disconnect, 3xx, forbidden content, traversal, private/metadata IPs, IPv6 forms, and credential leakage.
+- [ ] Test concurrent admission against real Redis, key revocation, route disable, and DB/Redis outages.
+
+Completion: PROXY-01 through PROXY-03 and LIMIT-01/02 pass. A real request flows end to end. Blocked targets are proven not to receive a connection. Disabled/revoked state affects new admissions. One fixed window never admits more than its limit under concurrency.
+
+Manual verification: call the sample route with valid/missing/revoked/wrong-route keys; exceed a small limit; wait for reset; try a forbidden method/path; use controlled delay/status endpoints; stop upstream/Redis/PostgreSQL separately; cancel a request and verify upstream cancellation.
+
+Likely errors: Express 5 wildcard syntax copied from old examples, proxy hook API mismatch, consumed body stream, path prefix duplicated/stripped twice, DNS validation not bound to actual connection, duplicate response writes, or misleading timeout status after headers.
+
+Study: Node streams/backpressure, HTTP headers and methods, sockets/DNS/TLS, SSRF, middleware order, Lua atomicity, fixed-window burst behavior, request cancellation.
+
+## 7. Phase 5 — Request records and analytics APIs
+
+Priority: P0. Depends on: Phase 4. Estimated effort: 8–12 hours.
+
+- [ ] Implement RequestEvent schema/indexes and migration; finalize one event per recognized-route request using real committed status/outcome.
+- [ ] Add bounded event batching, finite retries, ID deduplication, recording-health metadata, and graceful flush.
+- [ ] Implement owner-scoped cursor log query with route/time/status/outcome filters.
+- [ ] Implement parameterized count/status/mean/p95/time-bucket SQL using DATABASE.md's populations and null semantics.
+- [ ] Add retention/session cleanup in bounded non-overlapping jobs.
+- [ ] Test known synthetic fixtures only in an isolated test DB; separately verify actual proxy requests appear in events/aggregates.
+- [ ] Test partial responses, lost insert acknowledgments, overflow, DB write failure, cleanup boundary, and logging redaction.
+
+Completion: LOG-01/02 and ANALYTICS-01/02 pass. No synthetic application analytics. Queue memory is bounded, duplicate finalizers/retries cannot duplicate events, and degraded recording is visible. Filters cannot expose another user's data.
+
+Manual verification: send a known mix of successes/4xx/5xx/429/timeouts; wait for event flush; compare recorded responses and metrics; inspect empty windows; interrupt recording and confirm it shows an error/degraded state rather than false zero traffic.
+
+Likely errors: double counting finish/close, percentile calculated on the wrong population, UTC bucket boundary drift, pagination duplicates, unbounded retries, or raw SQL interpolation.
+
+Study: event vs operational logs, eventual consistency, bounded queues, SQL aggregates/percentiles, indexes/query plans, UTC ranges, idempotency and data retention.
+
+## 8. Phase 6 — Health checks and process lifecycle
+
+Priority: P1. Depends on: Phase 4; may follow Phase 5 sequentially. Estimated effort: 4–6 hours.
+
+- [ ] Implement latest health schema, catalog-version invalidation, and owner-scoped health API.
+- [ ] Probe configured health paths with the same destination resolver, no redirects, 2-second timeout, and concurrency 3.
+- [ ] Schedule every 30 seconds without overlaps; derive unknown/stale after 90 seconds.
+- [ ] Keep probes outside gateway analytics and quotas; do not disable routes automatically.
+- [ ] Complete startup/readiness/shutdown ordering and cleanup of all timers/connections.
+- [ ] Test healthy/unhealthy/timeout/stale/missing/version-changed results and permission scoping.
+
+Completion: HEALTH-01 passes; no duplicate probe scheduler, no hanging test process, no permanently healthy stale badge.
+
+Manual verification: observe a successful probe; stop/change sample service; wait for unhealthy/stale states; restore it; terminate backend during a request and verify bounded drain behavior.
+
+Likely errors: overlapping setInterval work, leaked timers, stale result after catalog change, or treating a successful health path as proof every endpoint works.
+
+Study: liveness vs readiness vs upstream health, bounded scheduling, clock/freshness semantics, graceful shutdown.
+
+## 9. Phase 7 — Complete dashboard, analytics, and tester
+
+Priority: P1. Depends on: Phases 5 and 6; uses shell/forms from earlier phases. Estimated effort: 14–22 hours.
+
+- [ ] Apply DESIGN.md tokens/layout/components consistently across existing pages.
+- [ ] Connect Overview, Request logs, Analytics, and Upstream health to actual APIs.
+- [ ] Add responsive Recharts views, metric definitions, sample counts, timezone, last refresh, and accessible summaries.
+- [ ] Implement empty/error/stale/degraded states and pause polling when hidden.
+- [ ] Implement tester route/method/path/query/body controls with in-memory keys and direct normal gateway requests.
+- [ ] Render escaped bounded responses, request ID/status/duration, truncation, and Cancel; omit cookies and block redirects.
+- [ ] Make all navigation/actions real; clear secrets on navigation/logout; use non-sensitive shareable filters only.
+- [ ] Verify keyboard/focus, contrast, reduced motion, 200% zoom, responsive sizes, and browser console/hydration behavior.
+
+Completion: UI-01 and TESTER-01 pass along with the full first-request journey. Charts change after real traffic; rejected/limited requests show truthful results. The tester cannot bypass authentication or destination rules.
+
+Manual verification: complete all PRD journeys at desktop/mobile sizes; switch accounts and filters; stop the backend; send a large/slow response; revoke the current tester key; verify no credential is retained in browser storage or URL.
+
+Likely errors: React/React-is mismatch, chart rendered in a server component, missing responsive height, stale fetch racing a changed route/user, hydration mismatch, or browser rewriting/ingress changing proxy behavior.
+
+Study: App Router server/client boundaries, React state/effects, fetch cancellation, accessible forms/dialogs, data visualization, safe rendering and browser origin rules.
+
+## 10. Phase 8 — Verification and local portfolio delivery
+
+Priority: P0 release gate. Depends on: Phase 7. Estimated effort: 8–12 hours.
+
+- [ ] Complete CI with real PostgreSQL/Redis services, isolated namespaces, migrations, unit/integration tests, lint/type checks, and web/API builds.
+- [ ] Run a fresh database migration and full clean-checkout setup exercise; test production-mode builds locally.
+- [ ] Run the acceptance matrix, including two-user access, revoked keys, SSRF/redirect/media restrictions, concurrent limits, redaction, and dependency failures.
+- [ ] Review dependency audit output and fix relevant issues or document remaining blockers; do not treat audit output alone as a security assessment.
+- [ ] Run a modest bounded load exercise and record environment, concurrency, error counts, and latency without extrapolated scalability claims.
+- [ ] Write README/setup/troubleshooting and demonstration instructions; show only placeholders/redacted secrets.
+- [ ] Capture screenshots from actual application state; mark fictional sample payloads clearly.
+- [ ] Update all planning documents and TASKS status to reflect implemented behavior and known limitations.
+
+Completion: DELIVERY-01 and all MVP acceptance criteria pass, relevant tests/builds are green, and a reviewer can reproduce the project locally. Clearly record any skipped check; incomplete security-critical criteria block release rather than being hidden in a polished demonstration.
+
+Manual verification: fresh clone/install from documented prerequisites, start/migrate, provision two local accounts, run the first-request/failure/revocation journeys, restart services, and confirm persisted configuration and honest data states.
+
+Study: reproducible builds, CI service containers, integration-test isolation, dependency risk review, performance measurement, technical documentation.
+
+## 11. Phase 9 — Optional hosted demonstration
+
+Priority: P2; not required for local MVP. Depends on: Phase 8 and explicit user authorization. No provider selected or resources provisioned.
+
+- [ ] Compare current free/low-cost long-running hosting options against runtime, memory, sleep, persistent storage, TCP Redis, database connections, egress, and backup needs.
+- [ ] Present a concrete provider/deployment/cost proposal for approval before paid purchases or provisioning.
+- [ ] Verify supported OS/container setup, HTTPS ingress, exact trusted-proxy hops, private DB/Redis access, and destination egress restrictions.
+- [ ] Disable open signup, create controlled demo access without public reusable admin credentials, and configure operator traffic/resource limits.
+- [ ] Configure deployment secret injection, reviewed migrations, persistent storage, and tested backup/restore.
+- [ ] Test the same gateway journeys through the real ingress; verify streaming/timeouts/status/headers remain correct.
+- [ ] Document cold starts/maintenance limits, telemetry gaps, cost ceilings, rollback, and teardown.
+
+Completion: only a user-approved deployment that has passed exposure-specific checks. No claim of production readiness, DDoS protection, high availability, or SLA. A hosted instance may remain deferred without blocking the local portfolio milestone.
+
+## 12. Future backlog and scope cuts
+
+All P2: team/RBAC support; OAuth/MFA/recovery; multiple routes per key/scopes; configurable upstream credentials; general content/media support on a separate origin; token-bucket/sliding-window quotas; caching/retries/circuit breakers; OpenAPI import; durable telemetry pipeline; alerts; historical health; saved tester presets; custom domains; light theme; load balancing; multi-replica operation.
+
+Each future item needs a concrete user need and updated contracts/tests. Do not add tables/frameworks/placeholders for it now. If schedule pressure rises, reduce polish and defer hosting/future work first; present any reduction of the agreed MVP as a proposed scope change rather than silently marking it complete.
+
+## 13. Commands and evidence policy
+
+Only read-only environment inspection, official web-document/source review, documentation file creation, and documentation validation were performed for Phase 0. Actual inspection commands and their outcomes are recorded in ARCHITECTURE.md. npm installs, npx scaffolding, Docker starts, migrations, application tests/builds, Git initialization/commits, and deployments were not run.
+
+Future scripts should expose understandable operations such as dev, build, lint, typecheck, test, test:integration, db:generate, db:migrate:dev, db:migrate:deploy, and infra:up/down. These names are proposed, not executable instructions for the current empty application. Document exact working commands when those scripts are implemented.
+
+For each feature handoff follow AGENTS.md's mentorship checklist: behavior, rationale/internals, changed files, commands/results, likely errors, manual test steps, and study concepts. Keep completion evidence tied to PRD IDs so a 'done' checkbox can be reviewed.

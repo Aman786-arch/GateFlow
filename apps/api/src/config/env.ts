@@ -1,0 +1,36 @@
+import { config } from "dotenv";
+import { z } from "zod";
+
+const serviceUrl = (protocols: string[]) => z.string().url().refine((value) => {
+  return protocols.includes(new URL(value).protocol);
+});
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  API_HOST: z.enum(["127.0.0.1", "0.0.0.0"]).default("127.0.0.1"),
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  APP_ORIGIN: serviceUrl(["http:", "https:"]).refine((value) => {
+    const url = new URL(value);
+    return url.origin === value && !url.username && !url.password;
+  }).default("http://localhost:3000"),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "silent"]).default("info"),
+  DATABASE_URL: serviceUrl(["postgresql:", "postgres:"]),
+  REDIS_URL: serviceUrl(["redis:", "rediss:"]),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+export function parseEnv(input: Record<string, string | undefined>): Env {
+  const result = envSchema.safeParse(input);
+  if (!result.success) {
+    const names = [...new Set(result.error.issues.map((issue) => issue.path[0]))];
+    // Never include the original Zod error/input: connection URLs contain secrets.
+    throw new Error(`Invalid environment variables: ${names.join(", ")}. See .env.example.`);
+  }
+  return result.data;
+}
+
+export function loadEnv(): Env {
+  config({ path: new URL("../../../../.env", import.meta.url), quiet: true });
+  return parseEnv(process.env);
+}
