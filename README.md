@@ -1,5 +1,19 @@
 # GateFlow
 
+## Phase 7 — gateway analytics (current; supersedes older phase scopes)
+
+The user manually verified Phase 6 five successes, HTTP 429, and quota reset. This phase adds RequestEvent metadata and an owner-scoped Overview dashboard; prior traffic is not backfilled. Analytics covers requests with a safely parsed gateway path whose route lookup succeeds, including known-route credential failures, disabled/archived-route rejections, authenticated rate-limit denials, and interrupted responses. Malformed paths/credential queries rejected before lookup, unknown routes, route-lookup database failures, and disconnects before owner resolution are excluded. Management and infrastructure probes never count. These are recorded-request metrics, not a complete attempt ledger.
+
+Only server-generated request ID, owner/route IDs, UTC start timestamp, allowlisted method, committed response status (nullable), monotonic duration, completion flag, and allowlisted outcome are persisted. No key material/digests, passwords, cookies, headers, query values, paths, bodies, IPs or raw errors enter the event table. A composite route/owner FK prevents attribution to a different owner. Existing route history remains archived. One finish/close finalizer creates at most one event. Timeouts/overflow after headers keep the actual committed status and are marked incomplete. An upstream HTTP 500 with a completed transport has outcome completed and counts as a 5xx error.
+
+Telemetry inserts are best effort, not on the response's success path: at most four unresolved inserts, no queue/retries, 1.5-second confirmation budget, plus existing database pool/query bounds. Overflow is dropped. Timed-out inserts retain their slot until the driver settles, preventing unbounded pending work; a late write may still commit. Owner-scoped pending/unconfirmed diagnostics are process-local, cached for at most 1000 owners, may be forgotten, reset on restart, and cannot prove historical completeness. Saturation/outage/crash/shutdown can lose records. Automatic cleanup and durable delivery remain deferred. Data remains stored until separately authorized manual cleanup; seven days is the maximum query range, not an automatic deletion guarantee.
+
+GET /api/v1/analytics?range=1h|24h|7d defaults to 24h and requires the existing session/Redis management guard. Optional routeId must belong to the session owner (including archived routes); foreign IDs return 404. Arbitrary owner/from/to fields are rejected. Every SQL query filters owner and the same [from,to) startedAt interval. A bounded repeatable-read snapshot computes totals, completed count, success rate (completed 2xx / all completed), mean latency (completed responses only), completed 4xx/5xx/429 counts, interruptions, time buckets, top 100 per-route aggregates, and latest 20 safe event records. Empty populations return total 0 and null success/latency, displayed as an em dash. Traffic buckets are 60/900/3600-second intervals anchored at the requested UTC range start; empty buckets count zero retained records. Completed status classes and interruptions are separate. The partial current interval is bounded by to. Owner/time and owner/route/time indexes support the filters. No p95, generic log browser, or analytics seeding is added.
+
+Overview uses real data, manual refresh, 1h/24h/7d selection, KPI cards, SVG traffic bars with an exact-count table, labelled status distribution, route performance, and recent metadata. It preserves live infrastructure status. Request races are aborted, old-range data is hidden, and failed refreshes label retained same-range data stale. No chart library or dependency is needed for these simple accessible charts. Source/build checks do not establish browser accessibility conformance.
+
+The additive migration is 20261116000300_gateway_events. Use npm.cmd run db:generate and npm.cmd run db:migrate:deploy for other databases/checkouts; current execution evidence is in TASKS.md. No reset, destructive cleanup, credential change, Docker/WSL requirement, public deployment, or automatic commit. Existing auth, route/key management, proxy and Redis limits are retained. Four optional PostgreSQL tests require an explicitly named isolated TEST_DATABASE_URL; no synthetic fixtures touch Neon development data.
+
 ## Phase 6 — Redis gateway limits (current, overrides older phase notes)
 
 The user manually verified Phase 5 authenticated HTTP 200/sample JSON and missing/invalid key rejection. Gateway rate limiting is now active: each validated route/key pair gets the route's current configured allowance per fixed UTC minute. Redis TIME selects the window; one Lua script checks count, conditionally increments, and sets absolute expiry at the boundary. Denials do not increment or extend the window. EVALSHA uses bounded EVAL fallback only for NOSCRIPT. The command wait is capped at 1.8 seconds; unavailable Redis, script errors, malformed results, or timeouts fail closed with sanitized 503. No local counter fallback exists. The existing auth abuse limiter is unchanged.
@@ -296,3 +310,51 @@ try {
 Expected: five HTTP 200 responses with Remaining 4,3,2,1,0, then HTTP 429 with Remaining 0 and matching Reset/Retry-After. After the final wait, HTTP 200 with Remaining 4. Another key for Catalog has its own five slots. Concurrent callers sharing your key consume the same allowance, so close other testers. Missing/invalid keys return 401 without consuming valid-key quotas. Managed strings cannot be guaranteed zeroed, but the script clears header references and the unmanaged buffer and never passes secrets in process arguments or URLs.
 
 For 429 wait Retry-After rather than retrying in a loop. For 503 run `npm.cmd run test:services` and check Redis connectivity privately; do not flush Redis or weaken fail-closed behavior. Existing pg TLS-mode warning is unchanged. Study Redis Lua atomicity, fixed-window boundary bursts, TTL/absolute expiry, Redis server time, and fail-closed admission. No migration command is needed. Browser checks and this live Catalog sequence remain manual; real Redis concurrency/independence/expiry is exercised by test:services with isolated short test windows (production always uses 60 seconds).
+
+### Phase 7 exact manual testing
+
+1. Run the following from the repository root (the migration record below states what already ran in this task):
+
+```powershell
+npm.cmd run db:generate
+npm.cmd run db:migrate:deploy
+npm.cmd run dev
+```
+
+2. Sign in at http://localhost:3000/overview. Choose Last hour and note the displayed recorded total and refreshed-at timestamp. Before new gateway requests, a fresh deployment can correctly show an empty chart; requests from previous phases cannot be recovered. Infrastructure status remains below analytics.
+3. Confirm your existing Catalog route is enabled, GET, configured /products, limit 5/minute. Copy its UUID from Routes. The following script waits for a fresh allowance, sends six real requests, and prints only status/request IDs. Do not enable PowerShell tracing or print the header variable. Modify port only if API_PORT differs.
+
+```powershell
+$catalogRoute = [Guid]::Parse((Read-Host 'Existing Catalog route UUID'))
+$catalogEndpoint = 'http://127.0.0.1:4000/gateway/' + $catalogRoute.ToString()
+$analyticsKey = Read-Host 'Privately stored Catalog key' -AsSecureString
+$analyticsBuffer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($analyticsKey)
+try {
+    $analyticsHeaders = @{ 'X-API-Key' = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($analyticsBuffer) }
+    Start-Sleep -Seconds 61
+    1..6 | ForEach-Object {
+        try {
+            $reply = Invoke-WebRequest -UseBasicParsing -Uri $catalogEndpoint -Headers $analyticsHeaders
+            [pscustomobject]@{ Status = [int]$reply.StatusCode; RequestId = $reply.Headers['X-Request-Id'] }
+        } catch {
+            if ($_.Exception.Response) {
+                [pscustomobject]@{ Status = [int]$_.Exception.Response.StatusCode; RequestId = $_.Exception.Response.Headers['X-Request-Id'] }
+            } else { 'Gateway unreachable; check the local API.' }
+        }
+    }
+} finally {
+    if ($analyticsHeaders) { $analyticsHeaders.Clear() }
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($analyticsBuffer)
+    $analyticsKey.Dispose()
+    Remove-Variable analyticsHeaders, analyticsKey, analyticsBuffer -ErrorAction SilentlyContinue
+}
+```
+
+4. Without other callers sharing the key, expect five 200s then one 429. Wait two seconds, refresh analytics, and match the request IDs in Recent requests. With no recording gaps, that batch adds six total/completed records, five successes, and one rate-limited/client-error response; its standalone success rate is 83.3%. Existing traffic contributes to the selected range. If writing was interrupted/dropped, the panel reports known unconfirmed writes and the persisted counts can be lower; do not treat this telemetry as billing/lossless audit data.
+5. Select Last 24 hours and Last 7 days. Totals should include the same events when the time window contains them. Expand exact traffic counts and compare their sum with Recorded requests; distribution counts should sum to total, with interrupted requests separated. Per-route rows include archived history and are limited to the top 100; recent metadata is limited to 20 records in the selected range.
+6. To test an upstream 5xx/timeout without changing Catalog, create separate routes for /status/503 and /delay/10000 (timeout 1000ms), issue private route keys, then repeat the masked-key request with those IDs/keys. Expect HTTP 503 completed transport and 504 timeout respectively. Partial-stream failures are covered by controlled socket tests, and are not rewritten into statuses that were never sent. Do not publish keys, URLs containing secrets, or screenshots of reveals.
+7. Open another account in a separate private browser. Its Overview must omit the first owner's records. In that authenticated page's console, fetch('/api/v1/analytics?range=1h&routeId=FIRST_OWNERS_ROUTE_UUID').then(r => console.log(r.status)); should return 404. An unauthenticated /api/v1/analytics returns 401. Supply only route UUIDs in this test, never a raw key.
+8. Stop the local API and refresh analytics: expect a recoverable error, labelled stale retained data for the same range, and no fabricated zero KPIs. Restart and retry. Do not disrupt Neon/Upstash deliberately; automated tests inject telemetry failure and database errors. A pending insert may appear after another refresh. Recording warnings persist for the process lifetime and cannot establish coverage before startup.
+9. Check at 360/768/1440 CSS pixels and 200% zoom, keyboard focus/labels, mobile menu, time selection, manual refresh, chart exact-value disclosure, local table scrolling, contrast/reduced motion, and browser console/hydration. Browser/manual Phase 7 checks are unrun unless TASKS.md records otherwise.
+
+For ANALYTICS_UNAVAILABLE/503, run test:services and confirm the new migration is applied; do not replace real query errors with empty arrays. Null average latency/success rate is expected with no completed samples. A preserved 200 labelled interrupted is excluded from latency/success denominators. No automatic retention or old-traffic backfill exists. Study SQL FILTER aggregates, composite ownership FKs, monotonic versus wall clocks, finalizing streams once, bounded asynchronous work, and empty/stale telemetry semantics.

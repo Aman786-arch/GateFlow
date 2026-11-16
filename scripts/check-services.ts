@@ -5,6 +5,7 @@ import { createLogger } from "../apps/api/src/lib/logger.js";
 import { createRedis } from "../apps/api/src/lib/redis.js";
 import { redisAbuseGuard, digest } from "../apps/api/src/modules/auth/guard.js";
 import { redisGatewayLimiter, gatewayCounterKey } from "../apps/api/src/modules/gateway/limiter.js";
+import { prismaAnalyticsStore } from "../apps/api/src/modules/analytics/store.js";
 
 const env = loadEnv();
 const database = createDatabase(env.DATABASE_URL);
@@ -18,6 +19,11 @@ try {
       await database.user.count();
       await database.apiRoute.count();
       await database.apiKey.count();
+      await database.requestEvent.count();
+      // Read-only schema/query compatibility; never reads an existing user's rows.
+      const now = new Date();
+      const snapshot = await prismaAnalyticsStore(database).snapshot(randomUUID(), new Date(now.getTime()-3600000), now, 60);
+      if (snapshot.metrics.total !== 0 || snapshot.metrics.successRate !== null || snapshot.metrics.averageLatencyMs !== null) throw new Error("Unexpected empty analytics population");
       const indexes = await database.$queryRaw<{ indexname: string }[]>`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname IN ('api_routes_owner_path_active_key', 'api_keys_id_route_id_owner_id_key')`;
       if (indexes.length !== 2) throw new Error("Required management indexes are missing");
     })(),
@@ -61,7 +67,7 @@ try {
       } finally { await redis.del(counters); }
     })(),
   ]);
-  const labels = ["PostgreSQL migrated User/ApiRoute/ApiKey tables and management indexes (read-only)", "real Redis Lua increment/expiry and concurrent auth guard (5 of 12 admitted)"];
+  const labels = ["PostgreSQL tables/indexes and owner-scoped empty analytics queries (read-only)", "real Redis Lua increment/expiry and concurrent auth guard (5 of 12 admitted)"];
   results.forEach((result, index) => {
     console.info(`${result.status === "fulfilled" ? "PASS" : "FAIL"} ${labels[index]}.`);
   });

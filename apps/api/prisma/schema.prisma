@@ -51,6 +51,7 @@ model ApiRoute {
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   owner              User      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   keys               ApiKey[]
+  events             RequestEvent[]
 
   @@unique([id, ownerId])
   @@index([ownerId, id])
@@ -73,4 +74,21 @@ model ApiKey {
   @@index([routeId, ownerId])
   @@unique([id, routeId, ownerId])
   @@map("api_keys")
+}
+
+model RequestEvent {
+  id                String   @id @db.Uuid
+  ownerId           String   @map("owner_id") @db.Uuid
+  routeId           String   @map("route_id") @db.Uuid
+  startedAt         DateTime @map("started_at") @db.Timestamptz(3)
+  method            String   @db.VarChar(16)
+  httpStatus        Int?     @map("http_status") @db.SmallInt
+  durationMs        Float    @map("duration_ms")
+  responseCompleted Boolean  @map("response_completed")
+  outcome           String   @db.VarChar(32)
+  route             ApiRoute @relation(fields: [routeId, ownerId], references: [id, ownerId], onDelete: Restrict, map: "request_events_route_owner_fkey")
+
+  @@index([ownerId, startedAt, id])
+  @@index([ownerId, routeId, startedAt])
+  @@map("request_events")
 }

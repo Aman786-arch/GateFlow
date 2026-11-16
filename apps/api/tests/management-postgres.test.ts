@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "../src/generated/prisma/client.js";
 import { prismaManagementStore, type KeyInsert, type ManagementStore } from "../src/modules/management/store.js";
 import type { RouteInput } from "@gateflow/contracts";
+import { prismaAnalyticsStore } from "../src/modules/analytics/store.js";
 
 // Opt-in only: never load .env or use DATABASE_URL. A disposable test database is
 // required even though every run also uses its own random schema.
@@ -37,7 +38,7 @@ describe.skipIf(!testUrl)("isolated PostgreSQL migrations and management store",
     const config = { connectionString: testUrl, connectionTimeoutMillis: 2000, statement_timeout: 4000, options: `-c search_path=${schema}` };
     pool = new Pool({ ...config, max: 2 });
     await pool.query(`CREATE SCHEMA "${schema}"`); created = true;
-    for (const migration of ["20261116000100_auth_foundation", "20261116000200_routes_and_keys"]) {
+    for (const migration of ["20261116000100_auth_foundation", "20261116000200_routes_and_keys", "20261116000300_gateway_events"]) {
       await pool.query(await readFile(new URL(`../prisma/migrations/${migration}/migration.sql`, import.meta.url), "utf8"));
     }
     db = new PrismaClient({ adapter: new PrismaPg(config, { schema }), log: [] });
@@ -85,5 +86,29 @@ describe.skipIf(!testUrl)("isolated PostgreSQL migrations and management store",
     if (issued) expect(keys.find((key) => key.id === issued.id)?.revokedAt).toBeTruthy();
     expect(keys.every((key) => key.revokedAt !== null && key.routeArchived)).toBe(true);
     expect((await store.createRoute(alice, { ...input, path: "/health" })).id).not.toBe(route.id);
+  });
+  it("aggregates isolated actual SQL fixtures with owner/time filters and exact null semantics", async () => {
+    const analytics = prismaAnalyticsStore(db);
+    const a = await store.createRoute(alice,{ ...input, path: "/delay/1" }); const b = await store.createRoute(bob,{ ...input, path: "/delay/2" });
+    const now = new Date(); const from = new Date(now.getTime()-3600000); const to = new Date(now.getTime()+1000);
+    const base = { ownerId: alice, routeId: a.id, startedAt: now, method: "GET", responseCompleted: true, outcome: "completed" };
+    await db.requestEvent.createMany({ data: [
+      { ...base, id: randomUUID(), httpStatus: 200, durationMs: 10 },
+      { ...base, id: randomUUID(), httpStatus: 500, durationMs: 30 },
+      { ...base, id: randomUUID(), httpStatus: 429, durationMs: 20, outcome: "rate_limited" },
+      { ...base, id: randomUUID(), httpStatus: 200, durationMs: 900, responseCompleted: false, outcome: "timeout" },
+      { ...base, id: randomUUID(), ownerId: bob, routeId: b.id, httpStatus: 200, durationMs: 1234 },
+      { ...base, id: randomUUID(), startedAt: new Date(from.getTime()-1), httpStatus: 200, durationMs: 9999 },
+    ] });
+    const snapshot = await analytics.snapshot(alice,from,to,60);
+    expect(snapshot.metrics).toMatchObject({ total: 4, completed: 3, averageLatencyMs: 20, errors4xx: 1, errors5xx: 1, rateLimited: 1, interrupted: 1 });
+    expect(snapshot.metrics.successRate).toBeCloseTo(100/3);
+    expect(snapshot.recent).toHaveLength(4); expect(snapshot.routes.map((row) => row.routeId)).toEqual([a.id]);
+    expect(snapshot.buckets.reduce((sum,row) => sum+row.requests,0)).toBe(4);
+    expect(snapshot.distribution).toContainEqual({ category: "Interrupted", requests: 1 });
+    expect((await analytics.snapshot(bob,from,to,60)).metrics.total).toBe(1);
+    const zero = await analytics.snapshot(randomUUID(),from,to,60);
+    expect(zero.metrics).toMatchObject({ total: 0, successRate: null, averageLatencyMs: null });
+    await expect(analytics.insert({ ...base, id: randomUUID(), ownerId: bob, httpStatus: 200, durationMs: 1, outcome: "completed" })).rejects.toMatchObject({ code: "P2003" });
   });
 });

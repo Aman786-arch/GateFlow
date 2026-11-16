@@ -9,6 +9,7 @@ import type { GatewayRoute, GatewayKey, GatewayStore } from "../src/modules/gate
 import type { GatewayTarget } from "../src/modules/gateway/http.js";
 import type { GatewayLimiter } from "../src/modules/gateway/limiter.js";
 import { AppError } from "../src/lib/errors.js";
+import { createRecorder, type GatewayEvent, type Recorder } from "../src/modules/analytics/recorder.js";
 
 let upstream: Server;
 let port: number;
@@ -34,7 +35,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { upstream.closeAllConnections(); await new Promise<void>((resolve) => upstream.close(() => resolve())); });
 
-function fixture(path = "/echo", limiter: GatewayLimiter = async () => ({ allowed: true, limit: 5, remaining: 4, reset: 60 })) {
+function fixture(path = "/echo", limiter: GatewayLimiter = async () => ({ allowed: true, limit: 5, remaining: 4, reset: 60 }), recorder?: Recorder) {
   const raw = `gf_live_${randomBytes(32).toString("hex")}`;
   const route: GatewayRoute = { id: randomUUID(), ownerId: randomUUID(), path, upstreamServiceId: "sample-catalog", methods: ["GET", "POST", "HEAD"], timeoutMs: 1000, rateLimitPerMinute: 5, enabled: true, archivedAt: null };
   const key: GatewayKey = { routeId: route.id, ownerId: route.ownerId, expiresAt: new Date(Date.now() + 60000), revokedAt: null };
@@ -42,7 +43,7 @@ function fixture(path = "/echo", limiter: GatewayLimiter = async () => ({ allowe
   const target: GatewayTarget = { id: "sample-catalog", baseUrl: `http://127.0.0.1:${port}`, allowedAddress: "127.0.0.1", methods: ["GET", "POST", "HEAD"], allowsPath: (value) => ["/echo", "/echo/child", "/error", "/slow", "/redirect", "/html", "/large", "/chunked-large"].includes(value) };
   let logs = "";
   const sink = new Writable({ write(chunk, _encoding, done) { logs += String(chunk); done(); } });
-  const app = createApp({ logger: createLogger("info", sink), probes: { postgres: async () => {}, redis: async () => {} }, gateway: { limiter, store, catalog: [target] } });
+  const app = createApp({ logger: createLogger("info", sink), probes: { postgres: async () => {}, redis: async () => {} }, gateway: { recorder, limiter, store, catalog: [target] } });
   return { app, route, key, raw, store, target, logs: () => logs, get: (suffix = "") => request(app).get(`/gateway/${route.id}${suffix}`).set("X-API-Key", raw) };
 }
 async function chunked(body: string) {
@@ -59,6 +60,34 @@ async function chunked(body: string) {
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 }
 describe("real socket gateway", () => {
+  it("records actual success, rejection and authenticated 429 exactly once without sensitive data", async () => {
+    const rows: GatewayEvent[] = []; const recorder = createRecorder(async (row) => { rows.push(row); },createLogger("silent"));
+    const f = fixture("/echo",undefined,recorder);
+    await f.get("?query=SENTINEL").set("Cookie","SENTINEL").set("Authorization","SENTINEL");
+    await request(f.app).get(`/gateway/${f.route.id}`).set("X-API-Key","invalid");
+    const limited = fixture("/echo",async () => ({ allowed: false, limit: 5, remaining: 0, reset: 30 }),recorder); await limited.get();
+    await expect.poll(() => rows.length).toBe(3);
+    expect(rows.map((row) => row.httpStatus)).toEqual([200,401,429]); expect(rows.map((row) => row.outcome)).toEqual(["completed","rejected","rate_limited"]);
+    expect(rows.every((row) => row.responseCompleted && row.durationMs >= 0)).toBe(true);
+    expect(new Set(rows.map((row) => row.id)).size).toBe(3);
+    expect(JSON.stringify(rows)).not.toContain("SENTINEL"); expect(JSON.stringify(rows)).not.toContain(f.raw);
+  });
+  it("telemetry insert failure cannot break an actual successful upstream response", async () => {
+    const recorder = createRecorder(async () => { throw new Error("SENTINEL"); },createLogger("silent"));
+    const f = fixture("/echo",undefined,recorder); expect((await f.get()).status).toBe(200);
+    await expect.poll(() => recorder.health(f.route.ownerId).unconfirmed).toBe(1);
+  });
+  it("records timeouts and partial-response failures using actual committed status", async () => {
+    const rows: GatewayEvent[] = []; const recorder = createRecorder(async (row) => { rows.push(row); },createLogger("silent"));
+    const slow = fixture("/slow",undefined,recorder); slow.route.timeoutMs = 50;
+    expect((await slow.get()).status).toBe(504);
+    await expect(fixture("/chunked-large",undefined,recorder).get()).rejects.toThrow();
+    expect((await fixture("/error",undefined,recorder).get()).status).toBe(503);
+    await expect.poll(() => rows.length).toBe(3);
+    expect(rows[0]).toMatchObject({ httpStatus: 504, responseCompleted: true, outcome: "timeout" });
+    expect(rows[1]).toMatchObject({ httpStatus: 200, responseCompleted: false, outcome: "payload_limit" });
+    expect(rows[2]).toMatchObject({ httpStatus: 503, responseCompleted: true, outcome: "completed" });
+  });
   it("limits before forwarding, exposes consistent headers, and skips invalid credentials", async () => {
     let calls = 0;
     const f = fixture("/echo", async (_route, hash, limit) => {

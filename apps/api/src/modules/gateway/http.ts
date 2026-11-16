@@ -7,9 +7,10 @@ import { routePathSchema } from "@gateflow/contracts";
 import { AppError } from "../../lib/errors.js";
 import type { GatewayStore } from "./store.js";
 import type { GatewayLimiter } from "./limiter.js";
+import type { GatewayEvent, Recorder } from "../analytics/recorder.js";
 
 export type GatewayTarget = { id: string; baseUrl: string; allowedAddress: string; methods: readonly string[]; allowsPath(path: string): boolean };
-export type GatewayOptions = { store: GatewayStore; catalog: readonly GatewayTarget[]; limiter: GatewayLimiter };
+export type GatewayOptions = { store: GatewayStore; catalog: readonly GatewayTarget[]; limiter: GatewayLimiter; recorder?: Recorder };
 const mediaAllowed = (value: string) => /^(application\/(json|[a-z0-9!#$&^_.+-]+\+json)|text\/plain)(\s*;|$)/i.test(value);
 const blockedNames = (value: string | undefined) => new Set((value ?? "").toLowerCase().split(",").map((part) => part.trim()));
 function bound(bytes: number, status: number) {
@@ -23,6 +24,18 @@ function bound(bytes: number, status: number) {
 export function gateway(options: GatewayOptions): RequestHandler {
   return async (req, res, next) => {
     const started = Date.now();
+    const monotonicStart = performance.now();
+    let context: { ownerId: string; routeId: string } | undefined;
+    let outcome: GatewayEvent["outcome"] = "completed";
+    let recorded = false;
+    const record = () => {
+      if (recorded) return;
+      recorded = true;
+      if (!context) return;
+      const completed = res.writableFinished;
+      options.recorder?.record({ id: String(res.locals.requestId), ...context, startedAt: new Date(started), method: ["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"].includes(req.method) ? req.method : "OTHER", httpStatus: res.headersSent ? res.statusCode : null, durationMs: performance.now()-monotonicStart, responseCompleted: completed, outcome: !completed && outcome === "completed" ? "client_aborted" : outcome });
+    };
+    res.once("finish", record); res.once("close", record);
     let finished = false;
     let outgoing: ClientRequest | undefined;
     let incoming: IncomingMessage | undefined;
@@ -36,6 +49,7 @@ export function gateway(options: GatewayOptions): RequestHandler {
     };
     const fail = (error: AppError) => {
       if (finished) return;
+      outcome = error.status === 429 ? "rate_limited" : error.status === 504 ? "timeout" : error.status === 503 ? "dependency_unavailable" : error.code === "PAYLOAD_TOO_LARGE" ? "payload_limit" : error.status >= 500 ? "upstream_error" : "rejected";
       finished = true; cleanup();
       if (res.headersSent) res.destroy();
       else { res.setHeader("Connection", "close"); next(error); }
@@ -59,12 +73,16 @@ export function gateway(options: GatewayOptions): RequestHandler {
       if (suffix && !routePathSchema.safeParse(suffix).success) throw new AppError(400, "INVALID_PATH", "Invalid gateway path.");
       // Never transport likely credentials through the query string.
       for (const name of new URLSearchParams(query).keys()) if (/^(api[-_]?key|x-api-key|authorization|token|access_token)$/i.test(name)) throw new AppError(400, "CREDENTIAL_QUERY", "Send credentials only in X-API-Key.");
+      let route;
+      try { route = await options.store.route(match[1]!); }
+      catch { throw new AppError(503, "ADMISSION_UNAVAILABLE", "Gateway authentication is temporarily unavailable."); }
+      if (finished) return;
+      if (route) context = { ownerId: route.ownerId, routeId: route.id };
       const credentials = req.headersDistinct["x-api-key"];
       if (credentials?.length !== 1 || !/^gf_live_[a-f0-9]{64}$/.test(credentials[0] ?? "")) throw new AppError(401, "INVALID_API_KEY", "A valid route API key is required.");
       const hash = createHash("sha256").update(credentials[0]!).digest("hex");
-      let route;
       let key;
-      try { [route, key] = await Promise.all([options.store.route(match[1]!), options.store.key(hash)]); }
+      try { key = await options.store.key(hash); }
       catch { throw new AppError(503, "ADMISSION_UNAVAILABLE", "Gateway authentication is temporarily unavailable."); }
       if (finished) return;
       if (!route || !route.enabled || route.archivedAt) throw new AppError(404, "ROUTE_UNAVAILABLE", "This gateway route is unavailable.");

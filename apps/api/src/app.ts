@@ -7,9 +7,10 @@ import { requestContext } from "./middleware/request-context.js";
 import { createAuthHttp, managementProtection, type AuthOptions } from "./modules/auth/http.js";
 import { createManagementHttp, type ManagementOptions } from "./modules/management/http.js";
 import { gateway, type GatewayOptions } from "./modules/gateway/http.js";
+import { analyticsHttp, type AnalyticsOptions } from "./modules/analytics/http.js";
 
-export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; auth?: AuthOptions; management?: ManagementOptions; gateway?: GatewayOptions }) {
-  if (options.management && !options.auth) throw new Error("Management requires authentication.");
+export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; auth?: AuthOptions; management?: ManagementOptions; gateway?: GatewayOptions; analytics?: AnalyticsOptions }) {
+  if ((options.management || options.analytics) && !options.auth) throw new Error("Management requires authentication.");
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -37,6 +38,7 @@ export function createApp(options: { logger: Logger; probes: DependencyProbes; p
     });
   }
   if (options.management) app.use("/api/v1", createManagementHttp(options.management));
+  if (options.analytics) app.use("/api/v1", analyticsHttp(options.analytics));
   app.get("/api/v1/status", async (_req, res) => {
     const readiness = await checkReadiness(options.probes, options.probeTimeoutMs);
     const body: FoundationStatus = {
