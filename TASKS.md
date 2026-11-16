@@ -1,18 +1,50 @@
 # GateFlow — Implementation roadmap
 
-Revised 2026-11-16. Implementation is approved. Current assignment: project foundation only. The user's 8–12 focused-hour overall MVP target supersedes the expanded estimates and gates below; it is not a completion guarantee.
+Revised 2026-11-16. Current assignment: **Phase 3 — Authentication and Authorization**, using the user's current phase naming. Older numbered phases below are historical reference; their Phase 2 authentication maps to this task. The user's 8–12 focused-hour overall MVP target supersedes expanded estimates; it is not a completion guarantee. Stop after authentication; no commit, routes, keys, proxy, analytics, or deployment.
+
+## Phase 3 implementation record (authoritative)
+
+Starting checkpoint verified: main at 034be60, clean working tree. User confirmed Neon/Upstash and applied auth foundation migration; Node 22.17.0 retained. Docker is unavailable due to disabled virtualization/password-protected BIOS; no Docker/WSL/OS changes are required. Existing .env is untouched; no migration/schema change or cloud account/session creation was performed by checks.
+
+- [x] Registration with canonical email, duplicate handling, strict input bounds, and configurable local signup (production default disabled).
+- [x] Versioned async scrypt, random salts, constant-time comparison, dummy unknown-account work, and maximum two concurrent derivations.
+- [x] Login/current-user/logout with random hashed 24-hour server sessions, safe development/production cookies, previous-browser-session revocation, expiry and logout invalidation.
+- [x] Exact Origin/custom-header/JSON protection on unsafe management requests; no permissive CORS; no-store protected data.
+- [x] Atomic Redis credential-IP/account and management-IP guards; 429 Retry-After; bounded fail-closed dependency behavior; socket IP only.
+- [x] Independent API authentication middleware and session-derived owner identity; two-user current-user/logout isolation. Full resource OWN-01 coverage awaits route/key features.
+- [x] Functional login/register forms, protected responsive shell, logout, registration success, loading/validation/error states, session rechecks, and unchanged real status functionality.
+- [x] Isolated auth tests without touching development account data; real Upstash Lua concurrency/expiry check under unique test keys.
+- [x] README cloud setup, internals, troubleshooting, limitations, and exact manual steps; architecture/product/data/design checkpoint notes updated.
+- [ ] Execute live cloud authentication lifecycle and browser review at 360/768/1440px, keyboard, zoom, contrast, reduced motion, and console/hydration checks. No browser automation tool is available; do not claim these passed.
+
+Final verification (2026-11-16):
+
+| Executed command/check | Actual result |
+| --- | --- |
+| npm.cmd run lint | PASS, API and web; no rules disabled |
+| npm.cmd run typecheck | PASS, all workspaces and tooling with strict TS |
+| npm.cmd test | PASS, 30 tests (13 foundation + 17 auth) |
+| npm.cmd run build | PASS, contracts, Prisma generation, compiled API/sample, production Next build; /overview dynamic; affected API build repeated after final route-normalization correction |
+| npm.cmd run test:services (outside sandbox) | PASS, Neon read-only migrated User query; real Upstash auth Lua admitted exactly 5/12 concurrently with expiry; only test key deleted |
+| Compiled API: node apps/api/dist/server.js plus Node fetch assertions | PASS startup/ESM imports; /healthz/live 200; /auth/me fails closed 503 while sandbox blocks Redis; missing Origin/header mutation 403 |
+| Production Next CLI plus Node fetch assertions | PASS /login and /register 200 with email/password forms; unauthenticated /overview redirects 307 to /login |
+| git diff --check and local Markdown document link check | PASS (Git emits normal LF/CRLF notices) |
+
+Earlier failures: real-KDF tests exceeded five seconds under host load (initially 28/30, later 29/30). The real-KDF auth suite now has a 15-second per-test budget; hashing parameters and assertions are unchanged. A typecheck found test-helper typing issues, corrected without relaxing TS/lint. `test:services` initially failed before network access at tsx OS user lookup (uv_os_get_passwd ENOMEM); outside-sandbox execution passed. pg emitted its existing SSL-mode future-semantics warning; .env was preserved and TLS verification was not weakened. The KDF boundary benchmark measured 5167ms for two concurrent hashes plus three sequential verifications during the initial overlapping run; this is an observation on this host, not a throughput claim. HTTP smoke checks verify rendered HTML/redirects, not browser interaction, focus, contrast, or hydration.
+
+Completion scope: implementation and automated checks can be verified separately from the outstanding manual acceptance checks. No claim of complete UI acceptance or production readiness. The next authorized task ends here; owned route/key management requires a new user request.
 
 ## Current reduced roadmap (authoritative)
 
 | Phase | Target slice | Completion evidence |
 | --- | --- | --- |
-| Foundation — current | Workspaces, Next/Express, shared contracts, Prisma/Redis configuration, Compose, sample upstream, safe errors/logs, readiness, shell, tests, README | Lint/types/tests/build and local HTTP smoke; explicitly record Docker-dependent checks as blocked |
-| Authentication | Login/register/logout, hashed passwords/sessions, protected shell, ownership helpers | Auth lifecycle, cookie/Origin protection, two-user isolation tests |
+| Foundation — verified checkpoint | Workspaces, Next/Express, shared contracts, Prisma/Redis configuration, optional Compose, sample upstream, safe errors/logs, readiness, shell, tests, README | 034be60 user-verified checkpoint; Neon/Upstash replace Docker on this machine |
+| Phase 3 Authentication — implemented, manual review pending | Login/register/logout, hashed passwords/sessions, protected shell, session ownership | Automated auth lifecycle, cookie/Origin protection, two-user session isolation; see current record above |
 | Gateway vertical slice | Owned routes/hashed revocable keys, predefined destinations, proxy, time/byte bounds, atomic Redis limits | Real request, revoked/wrong-route key, SSRF restrictions, concurrent real-Redis limit tests |
 | Basic observability and tester | Simple sanitized event inserts, actual counts/mean/error rate, request tester | Send requests and observe persisted records/metrics; no seed traffic |
 | Finish | Responsive UI, meaningful regression checks, clean local setup and demo instructions | Manual complete journey and honest verification notes |
 
-Deferred: event batching/advanced retry queues, retention timers, complex quotas, extensive health monitoring, advanced analytics/p95, CI/hosting/production infrastructure. Security boundaries remain mandatory. Stop after the foundation in this assignment; subsequent slices need a subsequent task, not automatic execution.
+Deferred: event batching/advanced retry queues, retention timers, complex quotas, extensive health monitoring, advanced analytics/p95, CI/hosting/production infrastructure. Security boundaries remain mandatory. Stop after Phase 3 authentication in this assignment; subsequent slices need a subsequent task, not automatic execution. Historical foundation-only scope below is superseded by the Phase 3 record above.
 
 Foundation verification results and exact commands are maintained in README.md. The expanded reference below is retained for future development, not the initial implementation schedule or release checklist. Its old approval/Node 24/health/telemetry/80–130 hour requirements are superseded by this section and the revised user brief.
 
@@ -81,14 +113,14 @@ Study: npm workspaces/lockfiles, ESM, strict TS, environment configuration, Dock
 
 Priority: P0. Depends on: Phase 1. Estimated effort: 8–12 hours.
 
-- [ ] Implement User/Session schema, canonical email constraint, indexes, and reviewed migrations.
-- [ ] Implement local registration mode and disabled-by-default hosted signup.
-- [ ] Implement bounded asynchronous password hashing/verification and generic login failure behavior.
-- [ ] Implement opaque hashed sessions, expiry, current-user lookup, logout, and safe cookies.
-- [ ] Implement strict Origin/custom-header/JSON protection and exact-origin CORS policy.
-- [ ] Add atomic Redis login IP/account guards and management guard; derive IP only through explicit trusted ingress policy.
-- [ ] Build login/register/protected shell and session-expiry behavior without client-stored bearer tokens.
-- [ ] Add isolated auth integration tests and sentinel-secret logging tests.
+- [x] Reuse checkpoint User/Session schema, canonical email constraint, indexes, and applied reviewed migration.
+- [x] Implement local registration mode and disabled-by-default hosted signup.
+- [x] Implement bounded asynchronous password hashing/verification and generic login failure behavior.
+- [x] Implement opaque hashed sessions, expiry, current-user lookup, logout, and safe cookies.
+- [x] Implement strict Origin/custom-header/JSON protection; retain same-origin requests without permissive CORS.
+- [x] Add atomic Redis login IP/account guards and management guard; use direct socket IP with trust proxy disabled.
+- [x] Build login/register/protected shell and session-expiry behavior without client-stored bearer tokens; browser acceptance remains pending above.
+- [x] Add isolated HTTP auth lifecycle tests with store doubles and sentinel-secret logging tests; real Redis Lua tested separately, live PostgreSQL auth lifecycle not run.
 
 Completion: AUTH-01 through AUTH-03 pass; invalid, expired, or revoked sessions fail; login/logout work through the actual browser origin; request logs contain no passwords/cookies/tokens. Protected API handlers enforce auth independently of frontend redirects.
 

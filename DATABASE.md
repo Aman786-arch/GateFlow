@@ -2,6 +2,8 @@
 
 Status: revised initial data plan, 2026-11-16. [ARCHITECTURE.md](ARCHITECTURE.md) defines runtime behavior; [PRD.md](PRD.md) defines acceptance criteria.
 
+Phase 3 checkpoint: existing User/Session schema and baseline migration are reused unchanged on Neon. Auth handlers now persist versioned scrypt password hashes and SHA-256 session-token digests, with 24-hour expiry and owner-scoped revocation. No migration, cloud test-account insertion, database reset, or destructive cleanup was run in this phase. Expired/revoked rows remain until separately authorized cleanup. Automated auth lifecycle tests use isolated store doubles; the real service check only reads the migrated User table. Upstash auth guards use digest keys per scope and atomic Lua increment/expiry; test counters use a separate unique expiring namespace and targeted deletion. This checkpoint supersedes the older statement that auth handlers arrive next.
+
 ## Reduced initial scope
 
 Start with User/Session schema and a reviewed baseline migration in the foundation; auth handlers arrive next. Add ApiRoute/ApiKey/RequestEvent when their features are implemented. Keep the upstream catalog in server-only configuration initially; UpstreamService/UpstreamHealth tables and synchronization are deferred. Preserve ownership foreign keys and key/session hashes.

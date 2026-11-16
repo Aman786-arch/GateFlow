@@ -1,6 +1,10 @@
 # GateFlow — Architecture
 
-Status: foundation implementation approved, 2026-11-16. [PRD](PRD.md) defines scope; [DATABASE](DATABASE.md) defines persistence; [TASKS](TASKS.md) defines delivery order.
+Status: foundation plus Phase 3 authentication implemented, 2026-11-16. [PRD](PRD.md) defines scope; [DATABASE](DATABASE.md) defines persistence; [TASKS](TASKS.md) records checks.
+
+Current implementation supersedes historical inspection/candidate details below: existing npm-workspace app, Node 22.17.0, Neon PostgreSQL and Upstash TLS Redis, with baseline migration applied at checkpoint 034be60. Docker/WSL is unavailable and not required. The existing .env is preserved. Authentication uses the section 5 scrypt/session/Origin design, a feature-local Prisma store, and shared safe contracts; no new dependency or migration is needed. Signup defaults on only in development, configurable via REGISTRATION_ENABLED. Production requires HTTPS APP_ORIGIN. Unsafe requests always require JSON, including logout with an empty object. No cross-origin CORS mode is enabled.
+
+Redis atomically counts credential IP attempts (20/15 minutes), canonical account attempts (10/15 minutes), and management IP requests (300/minute), with a bounded 1.8-second admission wait and fail-closed 503. Only socket IP is trusted. Two concurrent scrypt derivations are allowed; overflow returns 503 without queuing. Login rotates/revokes the browser's previous session; other devices remain signed in. Protected Next layouts fetch Express directly over fixed loopback, forward only the session cookie, and use no-store. Client checks run on focus/visibility and each visible minute; Express independently validates each protected API call. SSR checks share Next's socket-IP allowance. Future resource queries must combine the requested resource ID with the authenticated res.locals.ownerId. Full resource ownership tests remain deferred until those resources exist.
 
 ## Revised initial implementation
 

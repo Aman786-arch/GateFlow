@@ -23,3 +23,10 @@ export type FoundationStatus = z.infer<typeof foundationStatusSchema>;
 export type ApiErrorBody = {
   error: { code: string; message: string; requestId: string };
 };
+
+export const credentialsSchema = z.object({
+  email: z.string().trim().toLowerCase().max(254).email(),
+  password: z.string().min(12).max(128),
+}).strict();
+export const currentUserSchema = z.object({ data: z.object({ user: z.object({ id: z.string().uuid(), email: z.string().email() }) }) });
+export type CurrentUser = z.infer<typeof currentUserSchema>["data"]["user"];

@@ -16,6 +16,11 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "silent"]).default("info"),
   DATABASE_URL: serviceUrl(["postgresql:", "postgres:"]),
   REDIS_URL: serviceUrl(["redis:", "rediss:"]),
+  REGISTRATION_ENABLED: z.enum(["true", "false"]).optional(),
+}).superRefine((env, context) => {
+  if (env.NODE_ENV === "production" && !env.APP_ORIGIN.startsWith("https://")) {
+    context.addIssue({ code: "custom", path: ["APP_ORIGIN"], message: "Production requires HTTPS." });
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;

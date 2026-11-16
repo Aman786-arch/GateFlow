@@ -4,6 +4,8 @@ import { loadEnv } from "./config/env.js";
 import { createDatabase } from "./db/client.js";
 import { createLogger } from "./lib/logger.js";
 import { createRedis } from "./lib/redis.js";
+import { prismaAuthStore } from "./modules/auth/store.js";
+import { redisAbuseGuard } from "./modules/auth/guard.js";
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
@@ -11,7 +13,11 @@ const database = createDatabase(env.DATABASE_URL);
 const redis = createRedis(env.REDIS_URL, logger);
 void redis.connect().catch(() => logger.warn({ event: "redis_connect_failed" }));
 
-const app = createApp({ logger, probes: {
+const app = createApp({ logger, auth: {
+  store: prismaAuthStore(database), guard: redisAbuseGuard(redis), origin: env.APP_ORIGIN,
+  production: env.NODE_ENV === "production",
+  registrationEnabled: env.REGISTRATION_ENABLED === "true" || (env.REGISTRATION_ENABLED === undefined && env.NODE_ENV === "development"),
+}, probes: {
   postgres: async () => { await database.$queryRaw`SELECT 1`; },
   redis: async () => {
     if (!redis.isReady) throw new Error("Redis is not ready");

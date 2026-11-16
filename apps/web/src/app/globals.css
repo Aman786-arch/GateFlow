@@ -52,6 +52,9 @@ html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--background); color: var(--foreground); }
 ::selection { background: #a7bbff; color: #10131a; }
 a:focus-visible { outline: 2px solid var(--ring); outline-offset: 5px; border-radius: 3px; }
+.auth-input { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 1px solid var(--input); border-radius: 6px; padding: 8px 12px; background: var(--background); color: var(--foreground); }
+.auth-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.auth-input:disabled { opacity: 0.6; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

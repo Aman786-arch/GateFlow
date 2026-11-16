@@ -1,6 +1,8 @@
 # GateFlow — Product requirements
 
-Status: implementation approved; project foundation in progress. Revised 2026-11-16.
+Status: Phase 3 authentication implemented; verification details and limitations in [TASKS.md](TASKS.md). Revised 2026-11-16.
+
+Current assignment supersedes the earlier foundation-only scope: implement authentication/authorization and stop. AUTH-01–03 have automated HTTP coverage with isolated persistence doubles; live cloud auth lifecycle and browser/device review remain manual. Ownership currently covers session-derived current-user access and owner-scoped session revocation. Full OWN-01 resource cases await route/key/log features. No gateway, key management, or analytics is included.
 
 ## Approved initial scope (supersedes the expanded plan below)
 
@@ -8,7 +10,7 @@ Target: 8–12 focused hours for the entire portfolio MVP, with no completion gu
 
 Defer HEALTH-01, advanced/p95 analytics, durable/batched telemetry, automatic retention jobs, transaction-based resource quotas, and production/hosting infrastructure. LOG-02 becomes a simple bounded-time insert with visible recording failures; no five-second batching promise. ANALYTICS requires counts, mean duration, and error rate from real records; advanced charts/time buckets are optional. Retention is manual for the local MVP; never label it automatic or claim a seven-day storage guarantee. Basic dependency liveness/readiness is part of the foundation, distinct from deferred scheduled upstream monitoring.
 
-The current assignment implements foundation only, not authentication or the gateway. The expanded journeys and security acceptance criteria remain guidance for subsequent features; deferred items and older 80–130 hour estimates below are not initial release gates. No paid/public deployment or system installation is authorized.
+The current assignment adds authentication to the verified foundation. The expanded gateway journeys remain guidance for subsequent features; deferred items and older 80–130 hour estimates below are not initial release gates. No paid/public deployment or system installation is authorized.
 
 Related documents: [architecture](ARCHITECTURE.md), [data model](DATABASE.md), [design system](DESIGN.md), [agent instructions](AGENTS.md), [implementation roadmap](TASKS.md).
 

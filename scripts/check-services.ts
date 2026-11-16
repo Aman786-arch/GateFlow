@@ -3,6 +3,7 @@ import { loadEnv } from "../apps/api/src/config/env.js";
 import { createDatabase } from "../apps/api/src/db/client.js";
 import { createLogger } from "../apps/api/src/lib/logger.js";
 import { createRedis } from "../apps/api/src/lib/redis.js";
+import { redisAbuseGuard, digest } from "../apps/api/src/modules/auth/guard.js";
 
 const env = loadEnv();
 const database = createDatabase(env.DATABASE_URL);
@@ -23,9 +24,16 @@ try {
       const count = await redis.eval("local n = redis.call('INCR', KEYS[1]); redis.call('EXPIRE', KEYS[1], 10); return n", { keys: [key], arguments: [] });
       if (count !== 1) throw new Error("Unexpected script result");
       await redis.del(key);
+      const guard = redisAbuseGuard(redis, key);
+      const authKey = `${key}:concurrency:${digest("isolated-service-check")}`;
+      try {
+        const decisions = await Promise.all(Array.from({ length: 12 }, () => guard("concurrency", "isolated-service-check", 5, 10000)));
+        if (decisions.filter((retry) => retry === 0).length !== 5 || !decisions.every((retry) => retry >= 0 && retry <= 10)) throw new Error("Auth admission count mismatch");
+        if (await redis.pTTL(authKey) <= 0) throw new Error("Auth counter lacks expiry");
+      } finally { await redis.del(authKey); }
     })(),
   ]);
-  const labels = ["PostgreSQL connection and migrated User table", "real Redis Lua increment and expiry"];
+  const labels = ["PostgreSQL connection and migrated User table (read-only)", "real Redis Lua increment/expiry and concurrent auth guard (5 of 12 admitted)"];
   results.forEach((result, index) => {
     console.info(`${result.status === "fulfilled" ? "PASS" : "FAIL"} ${labels[index]}.`);
   });

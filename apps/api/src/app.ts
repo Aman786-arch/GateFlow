@@ -4,8 +4,9 @@ import type { Logger } from "pino";
 import { AppError, errorHandler } from "./lib/errors.js";
 import { checkReadiness, type DependencyProbes } from "./lib/readiness.js";
 import { requestContext } from "./middleware/request-context.js";
+import { createAuthHttp, managementProtection, type AuthOptions } from "./modules/auth/http.js";
 
-export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number }) {
+export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; auth?: AuthOptions }) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -19,7 +20,18 @@ export function createApp(options: { logger: Logger; probes: DependencyProbes; p
   });
 
   // Restrict parsing to management paths. Future gateway streams stay untouched.
+  if (options.auth) app.use("/api/v1", managementProtection(options.auth.origin));
   app.use("/api/v1", express.json({ limit: "64kb", inflate: false }));
+  if (options.auth) {
+    const auth = createAuthHttp(options.auth);
+    app.use("/api/v1/auth", auth.router);
+    // Future resource routers mount below this boundary and must scope DB queries
+    // to res.locals.ownerId as well as the requested resource identifier.
+    app.use("/api/v1", (req, res, next) => {
+      if (req.path === "/status") return next();
+      return auth.requireAuth(req, res, next);
+    });
+  }
   app.get("/api/v1/status", async (_req, res) => {
     const readiness = await checkReadiness(options.probes, options.probeTimeoutMs);
     const body: FoundationStatus = {

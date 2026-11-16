@@ -2,6 +2,8 @@
 
 Status: foundation shell implementation approved, revised 2026-11-16. [PRD.md](PRD.md) is the behavior contract; [DATABASE.md](DATABASE.md) defines metric meanings.
 
+Phase 3 update: /login and /register now provide labelled functional forms with pending, validation, failure, and registration-success states. /overview is protected by a dynamic server layout plus client session checks and functional sign out. Existing semantic colors, system typography, focus styles, reduced motion, and real service-status cards are preserved. Inputs have a minimum 44px height. Passwords clear on server failure/success; email remains on recoverable failure. The setup panel describes Neon/Upstash without requiring Docker. No future-feature actions or fabricated analytics were added. Browser/keyboard/contrast/device acceptance remains manual and unexecuted in this phase; source/build checks alone do not establish accessibility conformance. This update supersedes foundation-only UI scope below.
+
 ## Reduced initial scope
 
 Keep the professional dark responsive design and accessible components. Foundation displays real backend/dependency status and a clear setup state, without fabricated traffic or nonfunctional navigation. Later add authentication, routes, keys, logs/basic metrics and tester. Defer the dedicated analytics/health pages, p95 visualizations, custom fonts, and nonessential polish. Use system fonts and the shared tokens below. Only expose actions backed by implemented behavior; the foundation is explicitly not an authenticated dashboard yet. The expanded page list below is future design guidance rather than a requirement for this assignment.
