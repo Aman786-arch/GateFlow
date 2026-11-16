@@ -1,0 +1,125 @@
+import { createServer, request as httpRequest, type Server } from "node:http";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { Writable } from "node:stream";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
+import { createLogger } from "../src/lib/logger.js";
+import type { GatewayRoute, GatewayKey, GatewayStore } from "../src/modules/gateway/store.js";
+import type { GatewayTarget } from "../src/modules/gateway/http.js";
+
+let upstream: Server;
+let port: number;
+let hits = 0;
+let cancelled = 0;
+beforeAll(async () => {
+  upstream = createServer((req, res) => {
+    hits++;
+    if (req.url === "/slow") { const timer = setTimeout(() => { res.setHeader("Content-Type", "text/plain"); res.end("late"); }, 1000); res.on("close", () => { clearTimeout(timer); cancelled++; }); return; }
+    if (req.url === "/redirect") { res.writeHead(302, { Location: "http://169.254.169.254/" }); res.end(); return; }
+    if (req.url === "/html") { res.setHeader("Content-Type", "text/html"); res.end("<script>bad</script>"); return; }
+    if (req.url === "/large") { res.setHeader("Content-Type", "text/plain"); res.setHeader("Content-Length", "3000000"); res.end(); return; }
+    if (req.url === "/chunked-large") { res.setHeader("Content-Type", "text/plain"); for (let i=0;i<40;i++) res.write(Buffer.alloc(65536)); res.end(); return; }
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      res.writeHead(req.url === "/error" ? 503 : 200, { "Content-Type": "application/json", "Set-Cookie": "SENTINEL=bad", "Access-Control-Allow-Origin": "*", "Connection": "x-internal", "X-Internal": "SENTINEL", "Retry-After": "3" });
+      res.end(JSON.stringify({ path: req.url, method: req.method, headers: req.headers, body: Buffer.concat(chunks).toString() }));
+    });
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = upstream.address(); if (!address || typeof address === "string") throw new Error("No port"); port = address.port;
+});
+afterAll(async () => { upstream.closeAllConnections(); await new Promise<void>((resolve) => upstream.close(() => resolve())); });
+
+function fixture(path = "/echo") {
+  const raw = `gf_live_${randomBytes(32).toString("hex")}`;
+  const route: GatewayRoute = { id: randomUUID(), ownerId: randomUUID(), path, upstreamServiceId: "sample-catalog", methods: ["GET", "POST", "HEAD"], timeoutMs: 1000, enabled: true, archivedAt: null };
+  const key: GatewayKey = { routeId: route.id, ownerId: route.ownerId, expiresAt: new Date(Date.now() + 60000), revokedAt: null };
+  const store: GatewayStore = { route: async (id) => id === route.id ? route : null, key: async (hash) => hash === createHash("sha256").update(raw).digest("hex") ? key : null };
+  const target: GatewayTarget = { id: "sample-catalog", baseUrl: `http://127.0.0.1:${port}`, allowedAddress: "127.0.0.1", methods: ["GET", "POST", "HEAD"], allowsPath: (value) => ["/echo", "/echo/child", "/error", "/slow", "/redirect", "/html", "/large", "/chunked-large"].includes(value) };
+  let logs = "";
+  const sink = new Writable({ write(chunk, _encoding, done) { logs += String(chunk); done(); } });
+  const app = createApp({ logger: createLogger("info", sink), probes: { postgres: async () => {}, redis: async () => {} }, gateway: { store, catalog: [target] } });
+  return { app, route, key, raw, store, target, logs: () => logs, get: (suffix = "") => request(app).get(`/gateway/${route.id}${suffix}`).set("X-API-Key", raw) };
+}
+async function chunked(body: string) {
+  const f = fixture(); const server = f.app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address(); if (!address || typeof address === "string") throw new Error("No port");
+  try {
+    return await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const client = httpRequest({ hostname: "127.0.0.1", port: address.port, path: `/gateway/${f.route.id}`, method: "POST", headers: { "X-API-Key": f.raw, "Content-Type": "text/plain" } }, (response) => {
+        let data = ""; response.on("data", (chunk: Buffer) => { data += chunk.toString(); }); response.on("end", () => resolve({ status: response.statusCode ?? 0, body: data })); response.on("error", reject);
+      });
+      client.on("error", reject); client.write(body); client.end();
+    });
+  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+}
+describe("real socket gateway", () => {
+  it("forwards configured path, permitted suffix, query bytes and status", async () => {
+    const f = fixture(); const response = await f.get("/child?q=hello%20world&q=two");
+    expect(response.status).toBe(200); expect(response.body.path).toBe("/echo/child?q=hello%20world&q=two");
+    expect((await fixture("/error").get()).status).toBe(503);
+    expect(response.headers["cache-control"]).toBe("no-store");
+  });
+  it("rejects missing, malformed, unknown and query credentials without upstream work", async () => {
+    const f = fixture(); const before = hits;
+    expect((await request(f.app).get(`/gateway/${f.route.id}`)).status).toBe(401);
+    expect((await request(f.app).get(`/gateway/${f.route.id}`).set("X-API-Key", "bad")).status).toBe(401);
+    expect((await request(f.app).get(`/gateway/${f.route.id}`).set("X-API-Key", `gf_live_${"0".repeat(64)}`)).status).toBe(401);
+    expect((await f.get("?api_key=SENTINEL")).status).toBe(400);
+    expect(hits).toBe(before);
+  });
+  it("rejects expired, revoked, wrong-route and wrong-owner keys", async () => {
+    for (const change of [{ expiresAt: new Date(0) }, { revokedAt: new Date() }, { routeId: randomUUID() }, { ownerId: randomUUID() }]) {
+      const f = fixture(); Object.assign(f.key, change); expect((await f.get()).status).toBe(401);
+    }
+  });
+  it("rejects disabled, archived, missing routes and disallowed methods", async () => {
+    for (const change of [{ enabled: false }, { archivedAt: new Date() }]) { const f = fixture(); Object.assign(f.route, change); expect((await f.get()).status).toBe(404); }
+    const f = fixture(); expect((await request(f.app).get(`/gateway/${randomUUID()}`).set("X-API-Key", f.raw)).status).toBe(404);
+    expect((await request(f.app).delete(`/gateway/${f.route.id}`).set("X-API-Key", f.raw)).status).toBe(405);
+    f.route.methods = ["GET"]; expect((await request(f.app).head(`/gateway/${f.route.id}`).set("X-API-Key", f.raw)).status).toBe(405);
+  });
+  it("strips credentials, spoofing, connection-nominated headers and unsafe response headers", async () => {
+    const f = fixture(); const r = await f.get().set("Cookie", "SENTINEL").set("Authorization", "SENTINEL").set("X-Forwarded-For", "SENTINEL").set("Forwarded", "SENTINEL").set("Connection", "accept").set("Accept", "SENTINEL");
+    for (const name of ["cookie", "authorization", "x-api-key", "x-forwarded-for", "forwarded", "accept"]) expect(r.body.headers[name]).toBeUndefined();
+    for (const name of ["set-cookie", "access-control-allow-origin", "x-internal", "location"]) expect(r.headers[name]).toBeUndefined();
+    expect(r.headers["retry-after"]).toBe("3"); expect(r.headers["content-security-policy"]).toContain("sandbox");
+    expect(f.logs()).not.toContain("SENTINEL"); expect(f.logs()).not.toContain(f.raw);
+  });
+  it("streams chunked text bodies without JSON parsing", async () => {
+    const result = await chunked("body SENTINEL");
+    expect(result.status).toBe(200); expect(JSON.parse(result.body).body).toBe("body SENTINEL");
+  });
+  it("bounds chunked requests and declared responses; blocks compressed/active content and redirects", async () => {
+    const f = fixture();
+    expect((await chunked("x".repeat(1048577))).status).toBe(413);
+    expect((await f.get().set("Content-Encoding", "gzip")).status).toBe(415);
+    for (const path of ["/redirect", "/html", "/large"]) expect((await fixture(path).get()).status).toBe(502);
+    await expect(fixture("/chunked-large").get()).rejects.toThrow();
+  });
+  it("enforces deadlines, cancels upstream work, and sanitizes connection/database failures", async () => {
+    const f = fixture("/slow"); f.route.timeoutMs = 50;
+    expect((await f.get()).status).toBe(504);
+    await new Promise((resolve) => setTimeout(resolve, 30)); expect(cancelled).toBeGreaterThan(0);
+    const failed = fixture(); failed.target.baseUrl = "http://127.0.0.1:1"; expect((await failed.get()).status).toBe(502);
+    failed.store.route = async () => { throw new Error("SENTINEL connection"); }; const response = await failed.get(); expect(response.status).toBe(503); expect(response.text).not.toContain("SENTINEL");
+  });
+  it("cancels a running upstream on downstream disconnect", async () => {
+    const f = fixture("/slow"); const server = f.app.listen(0, "127.0.0.1"); await new Promise<void>((resolve) => server.once("listening", resolve));
+    const addr = server.address(); if (!addr || typeof addr === "string") throw new Error("No port");
+    const before = cancelled;
+    const client = httpRequest({ hostname: "127.0.0.1", port: addr.port, path: `/gateway/${f.route.id}`, headers: { "X-API-Key": f.raw } }); client.on("error", () => {}); client.end();
+    await new Promise((resolve) => setTimeout(resolve, 50)); client.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); expect(cancelled).toBeGreaterThan(before);
+  });
+  it("rejects traversal, arbitrary hosts, unknown catalog services, and non-approved paths before connection", async () => {
+    const f = fixture(); const before = hits;
+    for (const suffix of ["/%2e%2e", "//evil", "/a%2fb", "/admin", "/https:evil"]) expect((await f.get(suffix)).status).toBe(400);
+    for (const url of ["http://169.254.169.254:80", "http://localhost:4100", "https://example.com:443", "http://127.0.0.1:4100@evil:80", "http://127.0.0.1:4100/base"]) { f.target.baseUrl = url; expect((await f.get()).status).toBe(502); }
+    f.route.upstreamServiceId = "arbitrary"; expect((await f.get()).status).toBe(400); expect(hits).toBe(before);
+  });
+});

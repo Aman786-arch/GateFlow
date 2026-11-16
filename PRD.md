@@ -1,5 +1,7 @@
 # GateFlow — Product requirements
 
+Current assignment: Phase 5 secure local reverse proxy. The Phase 5 checkpoint and README manual instructions supersede older phase status statements below. Phase 4 core functionality was manually verified by the user. Gateway rate limiting and analytics remain deferred; no public exposure or automatic commit.
+
 Status: Phase 4 route/key management implemented; verification details and limitations in [TASKS.md](TASKS.md). Revised 2026-11-16.
 
 Current assignment: route and API-key management only, preserving the user-verified Phase 3 auth journey. Routes select a trusted service ID and approved service path, methods, rate limit, timeout, and enabled state. Keep the UUID namespace /gateway/{routeId}; configured paths are not public aliases. Duplicate non-archived paths are rejected per owner, including disabled routes. Delete archives and revokes route keys atomically, retaining history. Keys are route-bound, hashed, reveal once, expiring, and revocable. OWN-01 route/key HTTP cases are covered with isolated stores; real SQL/locking checks require a separately named test database. No reverse proxy or analytics is included, and no claim is made that saved keys/limits enforce gateway traffic yet. Browser/device checks remain manual.
@@ -171,3 +173,7 @@ No paid services are authorized. A self-hosted demo budget placeholder is USD 10
 ## 9. MVP release decision
 
 Release locally when all acceptance criteria pass, all dashboard actions work, two-user isolation is verified, controlled failure cases are demonstrable, and setup/manual testing instructions are complete. Record known limitations and failed/unrun checks honestly. Hosted exposure is a separate user-authorized step after reviewing ingress, HTTPS, destination controls, resource limits, and costs.
+
+## Phase 5 current checkpoint (supersedes earlier phase scope)
+
+The current user task is Secure Reverse Proxy Engine, stopping before gateway rate limiting/analytics. Existing UUID route namespace maps the bare gateway endpoint to the stored service path; optional plain suffix is appended then revalidated. Native Node HTTP streams enforce 1 MiB upload/2 MiB response caps, absolute deadlines, cancellation, response/media/redirect policy, and minimal allowlisted headers. X-API-Key only; live DB validation of digest, expiry, revocation, route/owner binding, and route state. No positive cache or sample bypass. Exact literal sample loopback target only; external hostnames/HTTPS catalog expansion requires a later reviewed policy. Startup rejects non-loopback API_HOST. Direct API gateway URLs are shown in Routes; no Next rewrite. No migration/dependency change. Existing manual numeric fixes preserved. Gateway rate settings are saved but not enforced; public exposure forbidden until limits exist. See README Phase 5 for exact private-key PowerShell testing and limitations.

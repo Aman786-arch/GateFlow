@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import Link from "next/link";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -56,7 +56,7 @@ export function KeysPage({ initialRouteId = "" }: { initialRouteId?: string }) {
     catch { setCopyState("Clipboard access failed. Select and copy the secret manually before closing."); }
   }
   return <main className="workspace-page">
-    <div><p className="eyebrow">Route credentials</p><h1 className="page-title">API Keys</h1><p className="page-description">Issue a separate key for one owned route. Only the creation response reveals the secret. Forwarding and request admission arrive in the next phase.</p></div>
+    <div><p className="eyebrow">Route credentials</p><h1 className="page-title">API Keys</h1><p className="page-description">Issue a separate key for one owned route. Only the creation response reveals the secret. Use keys with the local gateway endpoint shown on Routes. Gateway rate limiting is still pending.</p></div>
     <Card className="p-5 sm:p-6"><h2 className="text-lg font-semibold">Create API key</h2>
       <form onSubmit={create} className="mt-5 space-y-5" aria-busy={busy} aria-describedby="key-error">
         <fieldset disabled={busy} className="grid gap-5 md:grid-cols-3">
@@ -86,4 +86,3 @@ export function KeysPage({ initialRouteId = "" }: { initialRouteId?: string }) {
     {revoke && <Modal title={`Revoke ${revoke.name}?`} busy={busy} onClose={() => { setRevoke(null); setError(""); }}><p className="mb-4 text-sm leading-6 text-muted-foreground">This permanently revokes the key for {revoke.routeName}. It cannot be restored. Generate a new key if access is needed again.</p><p role="alert" className="mb-3 text-sm text-destructive">{error}</p><Button disabled={busy} onClick={() => void confirmRevoke()}>{busy ? "Revoking…" : "Revoke key"}</Button></Modal>}
   </main>;
 }
-

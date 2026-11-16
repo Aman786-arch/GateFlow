@@ -8,6 +8,7 @@ import { prismaAuthStore } from "./modules/auth/store.js";
 import { redisAbuseGuard } from "./modules/auth/guard.js";
 import { createTrustedServices } from "./config/trusted-services.js";
 import { prismaManagementStore } from "./modules/management/store.js";
+import { prismaGatewayStore } from "./modules/gateway/store.js";
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
@@ -15,7 +16,8 @@ const database = createDatabase(env.DATABASE_URL);
 const redis = createRedis(env.REDIS_URL, logger);
 void redis.connect().catch(() => logger.warn({ event: "redis_connect_failed" }));
 
-const app = createApp({ logger, auth: {
+if (env.API_HOST !== "127.0.0.1") throw new Error("Gateway must remain loopback-only until gateway rate limiting is implemented.");
+const app = createApp({ logger, gateway: { store: prismaGatewayStore(database), catalog: createTrustedServices(env.SAMPLE_PORT) }, auth: {
   store: prismaAuthStore(database), guard: redisAbuseGuard(redis), origin: env.APP_ORIGIN,
   production: env.NODE_ENV === "production",
   registrationEnabled: env.REGISTRATION_ENABLED === "true" || (env.REGISTRATION_ENABLED === undefined && env.NODE_ENV === "development"),

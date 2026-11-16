@@ -1,5 +1,7 @@
 # GateFlow
 
+Current assignment: Phase 5 secure local reverse proxy. The Phase 5 checkpoint and README manual instructions supersede older phase status statements below. Phase 4 core functionality was manually verified by the user. Gateway rate limiting and analytics remain deferred; no public exposure or automatic commit.
+
 An educational API gateway portfolio project. **Current delivery: Phase 4 — API Key and Route Management.** Authentication, protected Routes/API Keys pages, route configuration, and route-bound key issuance/revocation work. Reverse proxying and analytics remain deferred; no traffic is fabricated. This is not a production-ready service.
 
 ## Development setup: Neon + Upstash, without Docker
@@ -183,3 +185,57 @@ For compiled local API smoke testing, run `npm.cmd run start -w @gateflow/api` a
 No recovery, MFA, email verification, password-change API, session cleanup job, or all-device logout exists. Expired/revoked sessions remain in the database; automated cleanup is deferred. Signup must remain disabled for a hosted demo unless separately reviewed. Full browser accessibility/responsiveness verification and live cloud auth lifecycle are separate from automated store-double tests. No production readiness or lossless security guarantee is claimed.
 
 Study: password KDF versus random-token hashing; cookies and server sessions; CSRF versus CORS; authentication versus ownership; Prisma unique constraints; Redis Lua atomicity; server/client component boundaries. Next task: trusted gateway forwarding/admission, only when requested. No automatic commit or deployment.
+
+## Phase 5 — local secure gateway (current behavior)
+
+This section supersedes earlier statements that forwarding is unavailable. Phase 4 core route/key and auth journeys were manually verified by the user; their numeric-input fixes are preserved. Phase 5 adds native Node HTTP streaming without new dependencies or database migrations. No public deployment, gateway rate limits, or analytics are included. Express startup refuses API_HOST other than 127.0.0.1. Keep Next and Express local; do not tunnel or publish them until gateway limits exist.
+
+The actual endpoint is `http://127.0.0.1:4000/gateway/{routeId}` (use your API_PORT if changed). It maps to the route's configured service path, so Catalog configured with `/products` needs no extra `/products` suffix. An optional plain-segment suffix is appended to that path and must also pass the catalog path policy. Query bytes are preserved. Query parameter names for API keys/tokens/authorization are rejected; credentials are accepted only as one `X-API-Key` header. Management cookies do not authorize gateway traffic. The Routes page shows the endpoint and copies an example with a placeholder, never a saved secret. Direct API access deliberately avoids Next URL normalization/rewrite/body behavior; no gateway Next rewrite is added.
+
+For every admission, PostgreSQL is queried for route state and the SHA-256 key digest. Expiry, revocation, route and owner association, enabled/archived state, and explicit method selection are checked. DB failures return 503. Keys/route state are not cached. Revocation stops later admissions; an already admitted request may finish. Redis management guards remain intact, but this phase deliberately performs no gateway rate limiting or Redis counter admission.
+
+The only supported network target is the catalog's exact sample-service IPv4 loopback address and configured port. Connections use that literal address and verify the connected peer; there is no second DNS resolution. All other hosts, schemes, credentials-in-URLs, and base paths are refused. External HTTPS catalog support is deferred rather than accepting unverified DNS addresses; certificate checks are never disabled. The production catalog still allows only its supported GET/HEAD paths. Tests inject a separate controlled catalog with POST/echo routes solely to verify forwarding bodies; the application sample gains no unauthenticated gateway exception.
+
+Requests stream through a 1 MiB counting transform; responses through a 2 MiB transform, including chunked traffic. Only JSON and text/plain, identity encoding, are permitted. Headers forwarded upstream are Accept and Content-Type (excluding Connection-nominated fields); Accept-Encoding is forced to identity and Host comes from the target. Credentials, cookies, Authorization, forwarded spoofing, and hop-by-hop headers never pass through. Response status and bytes are preserved for permitted responses; only Content-Type, Content-Language, and Retry-After are forwarded. Redirects, compression, active HTML/SVG, and upgrades are rejected. Gateway responses use no-store, nosniff, and sandbox CSP; Set-Cookie, CORS and Location are omitted.
+
+One absolute deadline starts before DB validation, initially capped at 10 seconds and narrowed to the configured route timeout including elapsed admission time. It covers upload, connect, headers, and response stream. Downstream disconnect cancels upstream sockets/streams. No retries occur. Errors before headers return sanitized JSON: 400 invalid path/catalog policy, 401 invalid key, 404 unavailable route, 405 disallowed method, 413 request too large, 415 request media policy, 502 upstream failure/policy, 503 DB admission unavailable, 504 deadline. After headers, timeout/overflow/disconnect closes the stream; an already-sent status cannot be replaced. Logs continue to omit raw paths/query/headers/bodies/credentials. Initial header reads are additionally bounded by the existing server timeout/header-size settings.
+
+### Exact PowerShell manual test (existing Catalog route)
+
+Start the existing apps in one terminal:
+
+```powershell
+npm.cmd run dev
+```
+
+Sign in, open Routes, and copy the existing Catalog route UUID (its configured path should be `/products`, GET enabled). In a separate PowerShell terminal, enter the UUID and paste your privately stored key into the masked prompt. These commands do not print the key or put it in command history/URLs:
+
+```powershell
+$routeId = Read-Host 'Catalog route UUID from Routes'
+$parsedRoute = [Guid]::Parse($routeId)
+$gatewayUri = 'http://127.0.0.1:4000/gateway/' + $parsedRoute.ToString()
+$secureKey = Read-Host 'Privately stored Catalog API key' -AsSecureString
+$keyPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
+try {
+    $gatewayHeaders = @{ 'X-API-Key' = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer) }
+    Invoke-RestMethod -Method Get -Uri ($gatewayUri + '?view=manual') -Headers $gatewayHeaders
+} finally {
+    if ($gatewayHeaders) { $gatewayHeaders.Clear() }
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer)
+    $secureKey.Dispose()
+    Remove-Variable gatewayHeaders, secureKey, keyPointer -ErrorAction SilentlyContinue
+}
+```
+
+Expect the controlled sample JSON (`sample: true`, products), HTTP 200, and no fabricated analytics. Do not run PowerShell tracing or print header variables. Managed strings cannot be guaranteed securely erased; the script limits their lifetime and clears the unmanaged buffer.
+
+Missing-key failure, printing only HTTP status:
+
+```powershell
+try { Invoke-WebRequest -UseBasicParsing -Uri $gatewayUri | Out-Null }
+catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 'Connection unavailable; check npm.cmd run dev.' } }
+```
+
+Expect 401. For other tests, repeat the masked-key block and wrap its Invoke-RestMethod call in the same status-only try/catch. Disable Catalog: expect 404; re-enable and retry: 200. Use another route's key or a revoked key: 401. POST to GET-only Catalog: 405. Append `/%2e%2e` using `curl.exe --path-as-is` with a placeholder only to inspect rejection (never put a real key in process arguments). Automated raw-path tests verify rejection before upstream connection. To test upstream 503/deadlines without changing Catalog, create separate development routes for `/status/503` and `/delay/10000` (timeout 1000ms), issue their own keys, and repeat the masked-key test: expect 503 upstream response and 504 deadline respectively. Stop only the local sample process and retry an enabled route: expect 502; restore it afterward. Do not interrupt Neon/Upstash.
+
+Tests use real loopback sockets and isolated store doubles, not live accounts. They cover forwarding/status/path/query, credential failures and associations, route states/methods, header redaction, chunked bodies/overflow, response policy, timeouts/cancellation, connection errors, DB failure, and SSRF/traversal rejection. The three existing opt-in PostgreSQL tests remain skipped without TEST_DATABASE_URL. Live Catalog HTTP testing with a real secret and interactive frontend verification remain manual. No schema/migration command is required in Phase 5. For 502 check the local sample listener; for 503 run `npm.cmd run test:services`; for 504 compare configured timeout with the sample delay. Study HTTP streams/backpressure, bearer credentials, request admission, absolute deadlines, and destination allowlists. Next task is gateway rate limiting, only when requested.

@@ -2,7 +2,7 @@ import type { TrustedService } from "@gateflow/contracts";
 
 // Operator-owned configuration. Client requests can select only these IDs.
 // The sample's exception is exactly loopback + its configured port, never an
-// arbitrary private-network allowance. No connections are made in this phase.
+// arbitrary private-network allowance. Gateway connections use this exact target.
 export function createTrustedServices(samplePort = 4100) {
   if (!Number.isInteger(samplePort) || samplePort < 1 || samplePort > 65535) throw new Error("Invalid sample service port.");
   return [{
