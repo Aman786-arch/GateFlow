@@ -23,9 +23,6 @@ const envSchema = z.object({
   if (env.NODE_ENV === "production" && !env.APP_ORIGIN.startsWith("https://")) {
     context.addIssue({ code: "custom", path: ["APP_ORIGIN"], message: "Production requires HTTPS." });
   }
-  if (env.NODE_ENV === "production" && env.REGISTRATION_ENABLED === "true") {
-    context.addIssue({ code: "custom", path: ["REGISTRATION_ENABLED"], message: "Production registration must be disabled." });
-  }
   if (env.NODE_ENV === "production" && new Set([env.PORT, env.API_PORT, env.SAMPLE_PORT, 3000]).size !== 4) {
     context.addIssue({ code: "custom", path: ["PORT"], message: "Listener ports must differ." });
   }
