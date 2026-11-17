@@ -1,5 +1,7 @@
 # Phase 10: Render deployment preparation
 
+Current registration policy supersedes older mandatory-disabled instructions below: production supports explicit `REGISTRATION_ENABLED=true`, with false/absent defaulting off. The launcher forwards this policy to both child processes. `/register` is served by Next and homepage Get started points there; API registration remains authoritative and protected. The login page reflects the flag at runtime. This code correction does not modify any Render setting or environment file.
+
 This is a deployment runbook, not authorization to publish. Use one **Free Node.js Web Service**, existing Neon PostgreSQL and Upstash TLS Redis, no Docker or custom domain. Local Node remains unchanged. Hosting checks below remain release gates.
 
 ## Topology and trust
@@ -23,7 +25,7 @@ All external `Forwarded`, `X-Forwarded-*`, `X-Real-IP` and internal GateFlow hea
 | `NODE_VERSION` | `22.23.5` (host only; no local installation) |
 | `NODE_ENV` | `production` |
 | `APP_ORIGIN` | Exact `https://<service>.onrender.com`, no slash/path/query/userinfo; verify generated hostname before launch |
-| `REGISTRATION_ENABLED` | `false`; production `true` is rejected |
+| `REGISTRATION_ENABLED` | Explicit `true` enables signup; `false` or absent disables it in production |
 | `PORT` | Use Render's supplied value, normally `10000`; do not reuse private ports |
 | `API_HOST` | `127.0.0.1` |
 | `API_PORT` | `4000` |

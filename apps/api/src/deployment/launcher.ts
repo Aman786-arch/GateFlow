@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { loadEnv } from "../config/env.js";
 import { createIngress } from "./ingress.js";
 import { spawnSupervised, stopChildren } from "./supervisor.js";
-import { validateDeployment } from "./config.js";
+import { registrationEnvironment, validateDeployment } from "./config.js";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const env = loadEnv();
@@ -44,9 +44,10 @@ function probe(port: number, path: string): Promise<boolean> {
 async function main() {
   // Explicit environment allowlists keep DB/Redis credentials out of Next/sample.
   const base = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" };
+  const registration = registrationEnvironment(env);
   start("sample", ["examples/upstream/dist/server.js"], 32, { ...base, SAMPLE_PORT: String(env.SAMPLE_PORT) });
-  start("api", ["apps/api/dist/server.js"], 96, { ...base, PORT: String(env.PORT), API_HOST: env.API_HOST, API_PORT: String(env.API_PORT), SAMPLE_PORT: String(env.SAMPLE_PORT), APP_ORIGIN: env.APP_ORIGIN, DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL, REGISTRATION_ENABLED: "false", LOG_LEVEL: env.LOG_LEVEL });
-  start("web", ["node_modules/next/dist/bin/next", "start", "apps/web", "--hostname", "127.0.0.1", "--port", "3000"], 128, { ...base, APP_ORIGIN: env.APP_ORIGIN, API_PORT: String(env.API_PORT), REGISTRATION_ENABLED: "false" });
+  start("api", ["apps/api/dist/server.js"], 96, { ...base, ...registration, PORT: String(env.PORT), API_HOST: env.API_HOST, API_PORT: String(env.API_PORT), SAMPLE_PORT: String(env.SAMPLE_PORT), APP_ORIGIN: env.APP_ORIGIN, DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL, LOG_LEVEL: env.LOG_LEVEL });
+  start("web", ["node_modules/next/dist/bin/next", "start", "apps/web", "--hostname", "127.0.0.1", "--port", "3000"], 128, { ...base, ...registration, APP_ORIGIN: env.APP_ORIGIN, API_PORT: String(env.API_PORT) });
   const until = performance.now() + 90000;
   while (!stopping && performance.now() < until) {
     const checks = await Promise.all([probe(env.API_PORT, "/healthz/ready"), probe(env.SAMPLE_PORT, "/health"), probe(3000, "/login")]);

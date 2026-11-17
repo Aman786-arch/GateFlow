@@ -1,7 +1,7 @@
 import { redisGatewayLimiter } from "./modules/gateway/limiter.js";
 import { createServer } from "node:http";
 import { createApp } from "./app.js";
-import { loadEnv } from "./config/env.js";
+import { isRegistrationEnabled, loadEnv } from "./config/env.js";
 import { createDatabase } from "./db/client.js";
 import { createLogger } from "./lib/logger.js";
 import { createRedis } from "./lib/redis.js";
@@ -27,7 +27,7 @@ const production = env.NODE_ENV === "production";
 const app = createApp({ logger, publicStatus: !production, admission: production ? deploymentLimits(abuse) : undefined, analytics: { store: analyticsStore, recorder }, gateway: { recorder, routeBudget: production ? async (id) => (await abuse("route-minute", id, 60, 60000)) || (await abuse("route-day", id, 1000, 86400000)) : undefined, limiter: redisGatewayLimiter(redis), store: prismaGatewayStore(database), catalog: createTrustedServices(env.SAMPLE_PORT) }, auth: {
   store: prismaAuthStore(database), guard: redisAbuseGuard(redis), origin: env.APP_ORIGIN,
   production: env.NODE_ENV === "production",
-  registrationEnabled: env.REGISTRATION_ENABLED === "true" || (env.REGISTRATION_ENABLED === undefined && env.NODE_ENV === "development"),
+  registrationEnabled: isRegistrationEnabled(env),
 }, management: { store: prismaManagementStore(database), catalog: createTrustedServices(env.SAMPLE_PORT) }, probes: {
   postgres: async () => { await database.$queryRaw`SELECT 1`; },
   redis: async () => {

@@ -1,4 +1,10 @@
 import type { Env } from "../config/env.js";
+import { isRegistrationEnabled } from "../config/env.js";
+
+// Pass the operator's effective policy across the child-process boundary.
+export function registrationEnvironment(env: Env): { REGISTRATION_ENABLED: string } {
+  return { REGISTRATION_ENABLED: String(isRegistrationEnabled(env)) };
+}
 
 export function validateDeployment(env: Env) {
   if (env.NODE_ENV !== "production") throw new Error("Launcher requires NODE_ENV=production.");

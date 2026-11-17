@@ -30,6 +30,10 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 
+export function isRegistrationEnabled(env: Pick<Env, "NODE_ENV" | "REGISTRATION_ENABLED">): boolean {
+  return env.REGISTRATION_ENABLED === "true" || (env.REGISTRATION_ENABLED === undefined && env.NODE_ENV === "development");
+}
+
 export function parseEnv(input: Record<string, string | undefined>): Env {
   const result = envSchema.safeParse(input);
   if (!result.success) {

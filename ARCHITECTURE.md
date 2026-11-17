@@ -1,5 +1,9 @@
 # GateFlow — Architecture
 
+## Hosted registration correction
+
+Production registration is operator-controlled, default off. `parseEnv` validates the optional true/false string; `registrationEnvironment` carries the effective policy to API and Next children; `server.ts` uses `isRegistrationEnabled` for `createApp.auth.registrationEnabled`; `createApp` passes it to `createAuthHttp`, which enforces it after existing abuse/input guards. The login page reads the flag dynamically at runtime. This supersedes earlier mandatory-disabled signup claims without changing ingress, secrets, cookie, Origin or ownership boundaries.
+
 ## Phase 10 — single-service Render preparation
 
 This section supersedes earlier deployment prerequisites and stop instructions. Implemented topology: Render TLS → public Node ingress (`0.0.0.0:PORT`) → loopback Express API/gateway, loopback Next UI, loopback controlled sample. Production Next has no API/probe rewrites. The launcher validates production HTTPS origin, distinct ports, disabled registration and verified Neon/Upstash TLS, starts direct Node children with explicit environment allowlists/heap caps, waits for bounded private readiness, supervises unexpected exits and drains/kills on shutdown. No cloud deployment is performed.

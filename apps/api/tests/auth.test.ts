@@ -10,6 +10,8 @@ import { digest, redisAbuseGuard, type AbuseGuard } from "../src/modules/auth/gu
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.js";
 import type { AuthStore, AuthUser, AuthSession } from "../src/modules/auth/store.js";
 import { createRedis } from "../src/lib/redis.js";
+import { isRegistrationEnabled, parseEnv } from "../src/config/env.js";
+import { registrationEnvironment } from "../src/deployment/config.js";
 
 const origin = "http://localhost:3000";
 const password = "a test passphrase SENTINEL";
@@ -59,6 +61,28 @@ const cookieOf = (response: { headers: Record<string, unknown> }) => cookieHeade
 // runners to finish; this does not change application deadlines or KDF cost.
 const passwordTestTimeout = 60000;
 describe("authentication HTTP lifecycle", { timeout: passwordTestTimeout }, () => {
+  it("carries the production registration flag across launcher and API configuration into createApp", async () => {
+    const base = { NODE_ENV: "production", APP_ORIGIN: "https://demo.onrender.com", DATABASE_URL: "postgres://unused@localhost/test", REDIS_URL: "rediss://localhost" };
+    for (const flag of ["true", "false", undefined]) {
+      const parent = parseEnv({ ...base, REGISTRATION_ENABLED: flag });
+      const child = parseEnv({ ...base, ...registrationEnvironment(parent) });
+      const f = fixture({ production: true, registrationEnabled: isRegistrationEnabled(child) });
+      if (flag === "true") {
+        expect((await f.register().set("Origin", "https://evil.example")).status).toBe(403);
+        expect((await f.post("register", { email: "alice@example.test", password: "short" })).status).toBe(400);
+        expect(f.users).toHaveLength(0);
+        const limited = fixture({ production: true, registrationEnabled: isRegistrationEnabled(child), guard: async () => 30 });
+        expect((await limited.register()).status).toBe(429);
+        expect(limited.users).toHaveLength(0);
+      }
+      const response = await f.register();
+      expect(response.status).toBe(flag === "true" ? 201 : 403);
+      expect(f.users).toHaveLength(flag === "true" ? 1 : 0);
+      if (flag !== "true") expect(response.body.error.code).toBe("REGISTRATION_DISABLED");
+    }
+    expect(isRegistrationEnabled(parseEnv({ ...base, NODE_ENV: "development" }))).toBe(true);
+    expect(isRegistrationEnabled(parseEnv({ ...base, NODE_ENV: "development", REGISTRATION_ENABLED: "false" }))).toBe(false);
+  });
   it("requires a session before returning protected deployment dependency status", async () => {
     const f = fixture({ publicStatus: false });
     expect((await request(f.app).get("/api/v1/status")).status).toBe(401);

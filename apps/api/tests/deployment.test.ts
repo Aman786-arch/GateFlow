@@ -19,10 +19,11 @@ async function listen(server: Server) {
   const address = server.address(); if (!address || typeof address === "string") throw new Error("No listener"); return address.port;
 }
 afterEach(async () => { await Promise.all(servers.splice(0).map(async (server) => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); })); });
-it("rejects production signup, insecure origins and colliding ports without disclosing values", () => {
+it("accepts explicit production signup but rejects invalid flags, insecure origins and colliding ports", () => {
   const base = { NODE_ENV: "production", APP_ORIGIN: "https://demo.onrender.com", DATABASE_URL: "postgres://SENTINEL@localhost/db", REDIS_URL: "rediss://localhost" };
   expect(parseEnv(base).API_HOST).toBe("127.0.0.1");
-  for (const overrides of [{ REGISTRATION_ENABLED: "true" }, { APP_ORIGIN: "http://demo.onrender.com" }, { APP_ORIGIN: "https://demo.onrender.com/" }, { PORT: "4000" }, { API_HOST: "0.0.0.0" }]) {
+  expect(parseEnv({ ...base, REGISTRATION_ENABLED: "true" }).REGISTRATION_ENABLED).toBe("true");
+  for (const overrides of [{ REGISTRATION_ENABLED: "invalid" }, { APP_ORIGIN: "http://demo.onrender.com" }, { APP_ORIGIN: "https://demo.onrender.com/" }, { PORT: "4000" }, { API_HOST: "0.0.0.0" }]) {
     expect(() => parseEnv({ ...base, ...overrides })).toThrow(/Invalid environment/);
     try { parseEnv({ ...base, ...overrides }); } catch (error) { expect(String(error)).not.toContain("SENTINEL"); }
   }
@@ -55,6 +56,7 @@ it("routes raw chunked gateway and management traffic directly to API; strips sp
   expect(result.cookie).toEqual(["test=1; Secure; HttpOnly"]);
   expect((await request(`http://127.0.0.1:${port}`).get("/api/v1/test")).text).toContain("/api/v1/test");
   expect((await request(`http://127.0.0.1:${port}`).get("/login")).text).toBe("web");
+  expect((await request(`http://127.0.0.1:${port}`).get("/register")).text).toBe("web");
   expect((await request(`http://127.0.0.1:${port}`).get("/healthz/live")).body).toEqual({ status: "alive" });
   expect((await request(`http://127.0.0.1:${port}`).get("/healthz/ready")).status).toBe(404);
 });
@@ -65,7 +67,7 @@ it("refuses ambiguous paths, upgrades, saturation and unavailable children", asy
   expect((await client.get("/login")).status).toBe(503);
   expect((await client.get("/gateway/%2fsecret")).status).toBe(400);
   expect((await client.get("//evil.example/")).status).toBe(400);
-  expect((await client.get("/register")).status).toBe(403);
+  expect((await client.get("/register")).status).toBe(503); // Same saturation protection as other pages.
   expect((await client.get("/login").set("Upgrade", "websocket")).status).toBe(400);
   const cold = await listen(createIngress({ origin: "https://demo.onrender.com", apiPort: backend, webPort: backend, ready: () => false }));
   expect((await request(`http://127.0.0.1:${cold}`).get("/healthz/live")).status).toBe(503);

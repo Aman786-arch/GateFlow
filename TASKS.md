@@ -1,5 +1,15 @@
 # GateFlow — Implementation roadmap
 
+## Hosted registration flag correction
+
+User reports Render is deployed with `REGISTRATION_ENABLED=true`. Current source accepts that value, but launcher.ts replaced it with literal false in both child-process environments. API server.ts then correctly derived false, createApp passed auth options unchanged to createAuthHttp, and its existing registration guard returned REGISTRATION_DISABLED. Fixed the launcher application code to carry the effective validated policy; server and launcher share the default-on-only-in-development resolver. Login now reads the runtime flag dynamically. The homepage `/register` link was already an uncommitted user change on arrival: preserved and verified, not overwritten. Existing ingress and register page already allow `/register`; updated stale tests accordingly.
+
+Security boundaries are unchanged: production false/absent still disables account creation; Origin/custom-header/JSON checks, password validation/KDF, Redis limits, cookies and account isolation stay active. Added regression coverage across parent env → child env → API options → createApp → auth response, plus invalid password, hostile Origin and rate-limit denials. Production UI smoke checks both flag values using one build and private temporary Next processes. No real accounts were created; no secrets, environment files, Render settings, migrations, commits, pushes or deployments changed.
+
+Verification: `npm.cmd run build`, `npm.cmd run lint`, `npm.cmd run typecheck` and `node scripts/check-registration-ui.mjs` passed. The first lint run identified missing Node global declarations in the new smoke script; fixed and reran successfully. Final `npm.cmd exec -- vitest run apps/api/tests/auth.test.ts apps/api/tests/deployment.test.ts --maxWorkers=1`: **29 passed, 0 failed**, 46.50 seconds. Full suite/live database tests were not rerun for this focused fix. Remaining hosted verification requires deploying this revision separately; this task does not alter the live service.
+
+Manual check after a separately authorized release with the existing true flag: click Get started → `/register`; submit a fresh email and valid 12–128-character password → 201/account-created state; duplicate email → 409; invalid password → validation error. On 429 wait for Retry-After; on persistent REGISTRATION_DISABLED first verify the running revision contains the launcher fix and the API child receives the intended flag. Do not print credentials. Study: child-process environment inheritance, explicit boolean parsing and runtime versus build-time rendering.
+
 ## Phase 10 — Secure Render Deployment Preparation (2026-11-17)
 
 Explicit user assignment supersedes earlier phase stop instructions. Starting tree was clean; preserve the committed premium UI. Prior user evidence: 76 tests across two runs including four isolated SQL cases, ten UI acceptance checks, build/lint/typecheck passed. Render account exists. No deployment, commit, OS install, credential edits, cloud provisioning or purchases authorized/performed.

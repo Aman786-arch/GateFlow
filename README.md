@@ -1,5 +1,9 @@
 # GateFlow
 
+## Hosted registration correction
+
+Current policy supersedes the older mandatory-disabled signup notes: explicit `REGISTRATION_ENABLED=true` enables registration in production; false or absent keeps production registration disabled. The launcher now forwards the effective flag to API and Next instead of overwriting it. Homepage Get started links to `/register`; login reflects the runtime flag. API rate limits, password validation/KDF, exact Origin/custom-header/JSON checks and ownership are unchanged. No environment file or Render setting was changed. See TASKS.md for verification.
+
 ## Phase 10 — secure Render deployment preparation
 
 Current assignment supersedes older local-only stop instructions and deployment blockers below. Prepared one free Render Node service with public ingress, three supervised private listeners, streaming API/gateway routing, shared pre-auth and route traffic budgets, concurrency limits, validated HTTPS origin/dependency TLS, production registration disabled, and controlled-access UI. No service was provisioned or publicly deployed; no runtime installed, credentials edited or commit created. Earlier UI and four PostgreSQL integration passes are user-reported evidence; current commands are recorded separately in [TASKS.md](TASKS.md).

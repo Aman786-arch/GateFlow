@@ -1,5 +1,9 @@
 # GateFlow — Product requirements
 
+## Hosted registration correction
+
+The user's current decision permits production signup with explicit `REGISTRATION_ENABLED=true`; production false/absent remains disabled. Homepage Get started must open `/register` in production, and login must reflect the runtime flag. Existing security checks and isolation remain required. This supersedes the earlier mandatory-disabled production signup requirement. No deployment configuration change or publishing is part of this fix.
+
 ## Phase 10 — secure Render preparation
 
 Prepare, without publishing, one free Node web service using existing Neon/Upstash, hosted Node 22.23.5, provider HTTPS hostname and a 512 MB target. Preserve UI and existing ownership, key, gateway and analytics behavior. Add supervised lifecycle, public ingress to private listeners, direct streaming Express routing, pre-auth/global/route traffic budgets, concurrency controls, validated public HTTPS gateway examples, protected probes and disabled production signup. Operator-only demo access replaces signup links when hosted. The deployment-wide route ceiling can reject requests before the per-key policy; return 429/Retry-After honestly. Pre-auth rejects do not appear in owner analytics. Hosting acceptance, memory/load measurement and actual HTTPS cookie tests remain release gates. Exact setup/rollback and known limits: [RENDER.md](RENDER.md). No paid infrastructure, OS/runtime install, credential exposure, automatic commit or public deployment is authorized.
