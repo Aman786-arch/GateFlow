@@ -1,5 +1,13 @@
 # GateFlow
 
+## Phase 10 — secure Render deployment preparation
+
+Current assignment supersedes older local-only stop instructions and deployment blockers below. Prepared one free Render Node service with public ingress, three supervised private listeners, streaming API/gateway routing, shared pre-auth and route traffic budgets, concurrency limits, validated HTTPS origin/dependency TLS, production registration disabled, and controlled-access UI. No service was provisioned or publicly deployed; no runtime installed, credentials edited or commit created. Earlier UI and four PostgreSQL integration passes are user-reported evidence; current commands are recorded separately in [TASKS.md](TASKS.md).
+
+See [RENDER.md](RENDER.md) for exact build/start commands, environment names, migration-role separation, manual HTTPS acceptance, memory estimates, controlled demo access, troubleshooting and rollback. Production `npm start` launches compiled processes; `npm run dev` retains local loopback development. Production Next rewrites are disabled. All public forwarding headers are discarded; shared allowances intentionally avoid trusting an unverified provider IP chain. The 512 MB target is a constrained demo budget requiring actual host RSS/load measurement, not a readiness claim.
+
+Request flow: Render HTTPS → Node ingress → Express for management/gateway, Next for UI → approved sample only. Redis budgets precede gateway DB lookups; existing per-key quotas and stream security remain active. Pre-auth rejections do not create analytics. If startup fails, first inspect sanitized `startup_deadline`/`child_failed`/`ingress_failed` events and verify configuration, private ports, migrations and dependency TLS. Never print connection strings or weaken guards to make startup pass.
+
 ## Phase 8 review — current status (2026-11-17)
 
 GateFlow's local MVP has working authentication, owned route/key management, trusted sample forwarding, atomic Redis quotas, and real owner-scoped analytics. The user verified the complete journey and cross-account analytics isolation. **Keep all listeners on loopback; this is not a production-readiness claim or authorization to deploy.** This section and the Phase 8 record in [TASKS.md](TASKS.md) supersede the historical phase descriptions below.

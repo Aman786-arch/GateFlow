@@ -9,13 +9,14 @@ import { createManagementHttp, type ManagementOptions } from "./modules/manageme
 import { gateway, type GatewayOptions } from "./modules/gateway/http.js";
 import { analyticsHttp, type AnalyticsOptions } from "./modules/analytics/http.js";
 
-export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; auth?: AuthOptions; management?: ManagementOptions; gateway?: GatewayOptions; analytics?: AnalyticsOptions }) {
+export function createApp(options: { logger: Logger; probes: DependencyProbes; probeTimeoutMs?: number; publicStatus?: boolean; admission?: import("express").RequestHandler; auth?: AuthOptions; management?: ManagementOptions; gateway?: GatewayOptions; analytics?: AnalyticsOptions }) {
   if ((options.management || options.analytics) && !options.auth) throw new Error("Management requires authentication.");
   const app = express();
   const checkReadiness = createReadinessCheck(options.probes, options.probeTimeoutMs);
   app.disable("x-powered-by");
   app.set("trust proxy", false);
   app.use(requestContext(options.logger));
+  if (options.admission) app.use(options.admission);
   if (options.gateway) app.use("/gateway", gateway(options.gateway));
 
   // Liveness intentionally does not require a database or Redis connection.
@@ -34,7 +35,7 @@ export function createApp(options: { logger: Logger; probes: DependencyProbes; p
     // Future resource routers mount below this boundary and must scope DB queries
     // to res.locals.ownerId as well as the requested resource identifier.
     app.use("/api/v1", (req, res, next) => {
-      if (req.path === "/status") return next();
+      if (req.path === "/status" && options.publicStatus !== false) return next();
       return auth.requireAuth(req, res, next);
     });
   }

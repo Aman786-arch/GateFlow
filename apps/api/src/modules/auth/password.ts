@@ -7,7 +7,7 @@ const dummy = `${prefix}$${"00".repeat(16)}$${"00".repeat(64)}`;
 let active = 0;
 
 async function derive(password: string, salt: string): Promise<Buffer> {
-  if (active >= 2) throw new AppError(503, "AUTH_BUSY", "Authentication is busy. Please try again shortly.");
+  if (active >= (process.env.NODE_ENV === "production" ? 1 : 2)) throw new AppError(503, "AUTH_BUSY", "Authentication is busy. Please try again shortly.");
   active++;
   try {
     return await new Promise<Buffer>((resolve, reject) => {

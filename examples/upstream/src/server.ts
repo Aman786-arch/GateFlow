@@ -2,7 +2,7 @@ import { config } from "dotenv";
 import { z } from "zod";
 import { createSampleApp } from "./app.js";
 
-config({ path: new URL("../../../.env", import.meta.url), quiet: true });
+if (process.env.NODE_ENV !== "production") config({ path: new URL("../../../.env", import.meta.url), quiet: true });
 const result = z.coerce.number().int().min(1).max(65535).safeParse(process.env.SAMPLE_PORT ?? 4100);
 if (!result.success) throw new Error("Invalid SAMPLE_PORT.");
 const server = createSampleApp().listen(result.data, "127.0.0.1", () => {

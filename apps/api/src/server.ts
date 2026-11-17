@@ -12,6 +12,7 @@ import { prismaManagementStore } from "./modules/management/store.js";
 import { prismaGatewayStore } from "./modules/gateway/store.js";
 import { prismaAnalyticsStore } from "./modules/analytics/store.js";
 import { createRecorder } from "./modules/analytics/recorder.js";
+import { deploymentLimits } from "./middleware/deployment-limits.js";
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
@@ -21,7 +22,9 @@ const analyticsStore = prismaAnalyticsStore(database);
 const recorder = createRecorder(analyticsStore.insert, logger);
 void redis.connect().catch(() => logger.warn({ event: "redis_connect_failed" }));
 
-const app = createApp({ logger, analytics: { store: analyticsStore, recorder }, gateway: { recorder, limiter: redisGatewayLimiter(redis), store: prismaGatewayStore(database), catalog: createTrustedServices(env.SAMPLE_PORT) }, auth: {
+const abuse = redisAbuseGuard(redis, "gf:deployment:v1");
+const production = env.NODE_ENV === "production";
+const app = createApp({ logger, publicStatus: !production, admission: production ? deploymentLimits(abuse) : undefined, analytics: { store: analyticsStore, recorder }, gateway: { recorder, routeBudget: production ? async (id) => (await abuse("route-minute", id, 60, 60000)) || (await abuse("route-day", id, 1000, 86400000)) : undefined, limiter: redisGatewayLimiter(redis), store: prismaGatewayStore(database), catalog: createTrustedServices(env.SAMPLE_PORT) }, auth: {
   store: prismaAuthStore(database), guard: redisAbuseGuard(redis), origin: env.APP_ORIGIN,
   production: env.NODE_ENV === "production",
   registrationEnabled: env.REGISTRATION_ENABLED === "true" || (env.REGISTRATION_ENABLED === undefined && env.NODE_ENV === "development"),

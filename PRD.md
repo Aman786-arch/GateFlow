@@ -1,5 +1,9 @@
 # GateFlow — Product requirements
 
+## Phase 10 — secure Render preparation
+
+Prepare, without publishing, one free Node web service using existing Neon/Upstash, hosted Node 22.23.5, provider HTTPS hostname and a 512 MB target. Preserve UI and existing ownership, key, gateway and analytics behavior. Add supervised lifecycle, public ingress to private listeners, direct streaming Express routing, pre-auth/global/route traffic budgets, concurrency controls, validated public HTTPS gateway examples, protected probes and disabled production signup. Operator-only demo access replaces signup links when hosted. The deployment-wide route ceiling can reject requests before the per-key policy; return 429/Retry-After honestly. Pre-auth rejects do not appear in owner analytics. Hosting acceptance, memory/load measurement and actual HTTPS cookie tests remain release gates. Exact setup/rollback and known limits: [RENDER.md](RENDER.md). No paid infrastructure, OS/runtime install, credential exposure, automatic commit or public deployment is authorized.
+
 ## Phase 7 — gateway analytics (current; supersedes older phase scopes)
 
 The user manually verified Phase 6 five successes, HTTP 429, and quota reset. This phase adds RequestEvent metadata and an owner-scoped Overview dashboard; prior traffic is not backfilled. Analytics covers requests with a safely parsed gateway path whose route lookup succeeds, including known-route credential failures, disabled/archived-route rejections, authenticated rate-limit denials, and interrupted responses. Malformed paths/credential queries rejected before lookup, unknown routes, route-lookup database failures, and disconnects before owner resolution are excluded. Management and infrastructure probes never count. These are recorded-request metrics, not a complete attempt ledger.

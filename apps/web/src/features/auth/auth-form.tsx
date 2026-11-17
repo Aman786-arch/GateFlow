@@ -8,7 +8,7 @@ import { Brand, GateMark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { authRequest } from "./api";
 
-export function AuthForm({ mode }: { mode: "login" | "register" }) {
+export function AuthForm({ mode, registrationEnabled = true }: { mode: "login" | "register"; registrationEnabled?: boolean }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,7 +49,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         {registered && <p role="status" className="text-sm text-success">Registration succeeded. Sign in below.</p>}
         <Button type="submit" className="min-h-11 w-full" disabled={busy}>{busy ? "Please wait…" : register && !registered ? "Create account" : "Sign in"}<ArrowRight aria-hidden="true" /></Button>
       </form>
-      <p className="mt-6 text-center text-sm text-muted-foreground">{register ? "Already have an account?" : "New to GateFlow?"} <Link className="text-link underline underline-offset-4" href={register ? "/login" : "/register"}>{register ? "Sign in" : "Create account"}</Link></p><p className="mt-10 border-t border-border pt-5 text-center text-xs leading-6 text-muted-foreground">Your workspace. Your routes. Your credentials.</p>
+      {registrationEnabled ? <p className="mt-6 text-center text-sm text-muted-foreground">{register ? "Already have an account?" : "New to GateFlow?"} <Link className="text-link underline underline-offset-4" href={register ? "/login" : "/register"}>{register ? "Sign in" : "Create account"}</Link></p> : <p className="mt-6 text-center text-sm text-muted-foreground">Controlled demo access. Use the account provided by the operator.</p>}<p className="mt-10 border-t border-border pt-5 text-center text-xs leading-6 text-muted-foreground">Your workspace. Your routes. Your credentials.</p>
     </section>
   </main></div>;
 }

@@ -18,9 +18,16 @@ const envSchema = z.object({
   DATABASE_URL: serviceUrl(["postgresql:", "postgres:"]),
   REDIS_URL: serviceUrl(["redis:", "rediss:"]),
   REGISTRATION_ENABLED: z.enum(["true", "false"]).optional(),
+  PORT: z.coerce.number().int().min(1).max(65535).default(10000),
 }).superRefine((env, context) => {
   if (env.NODE_ENV === "production" && !env.APP_ORIGIN.startsWith("https://")) {
     context.addIssue({ code: "custom", path: ["APP_ORIGIN"], message: "Production requires HTTPS." });
+  }
+  if (env.NODE_ENV === "production" && env.REGISTRATION_ENABLED === "true") {
+    context.addIssue({ code: "custom", path: ["REGISTRATION_ENABLED"], message: "Production registration must be disabled." });
+  }
+  if (env.NODE_ENV === "production" && new Set([env.PORT, env.API_PORT, env.SAMPLE_PORT, 3000]).size !== 4) {
+    context.addIssue({ code: "custom", path: ["PORT"], message: "Listener ports must differ." });
   }
 });
 
@@ -37,6 +44,6 @@ export function parseEnv(input: Record<string, string | undefined>): Env {
 }
 
 export function loadEnv(): Env {
-  config({ path: new URL("../../../../.env", import.meta.url), quiet: true });
+  if (process.env.NODE_ENV !== "production") config({ path: new URL("../../../../.env", import.meta.url), quiet: true });
   return parseEnv(process.env);
 }

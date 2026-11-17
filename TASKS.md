@@ -1,5 +1,37 @@
 # GateFlow — Implementation roadmap
 
+## Phase 10 — Secure Render Deployment Preparation (2026-11-17)
+
+Explicit user assignment supersedes earlier phase stop instructions. Starting tree was clean; preserve the committed premium UI. Prior user evidence: 76 tests across two runs including four isolated SQL cases, ten UI acceptance checks, build/lint/typecheck passed. Render account exists. No deployment, commit, OS install, credential edits, cloud provisioning or purchases authorized/performed.
+
+Implementation: compiled production supervisor/start command; public `0.0.0.0:PORT` ingress; unchanged loopback API/Next/sample; raw streaming direct API/gateway routing; conservative untrusted-forwarding policy; pre-auth global and route attempt budgets; ingress/API concurrency and socket limits; one production KDF job at unchanged cost; validated public Render origin and dependency TLS; production registration disabled; protected dashboard dependency status; minimal public liveness and private readiness; explicit child secret allowlists; bounded startup/drain/termination. No new dependencies or database migration. [RENDER.md](RENDER.md) contains exact setup, secret names, migration steps, manual acceptance, resource estimates, demo access and rollback; README/architecture/product/data contracts updated.
+
+Local implementation/verification is complete; do not treat it as hosted acceptance. Local Node remains 22.17.0. TEST_DATABASE_URL is absent, so the four opt-in SQL tests could not be repeated in this session. Their prior successful run is user evidence only. Actual Render HTTPS, Node 22.23.5 clean installation, provider routing/private-port isolation, cold starts/signals, least-privilege roles, backup/restore and 512 MB RSS/load headroom remain operator release gates. The free memory target is plausible for a constrained demo, with little headroom, and unproven on-host.
+
+Final commands actually executed against the completed implementation:
+
+| Command | Outcome |
+| --- | --- |
+| `npm.cmd test -- --maxWorkers=1` (outside sandbox) | PASS: **85 passed, 0 failed, 4 skipped**, 9 files passed / 1 skipped, 221.01 seconds. Includes nine new deployment tests, two gateway tests and two auth tests. |
+| `npm.cmd run lint` | PASS across API/tests/scripts and Next; rerun after final changes. |
+| `npm.cmd run typecheck` | PASS across workspaces/tools; final test-harness change additionally checked with `npm.cmd exec -- tsc -p apps/api/tsconfig.test.json` (PASS). |
+| `npm.cmd run build` | PASS: contracts, Prisma generation, compiled API/sample and production Next; protected pages remain dynamic. |
+| `npm.cmd audit --json` | PASS: zero vulnerabilities; no dependency/lockfile changes. |
+| `npm.cmd run db:validate` | PASS: Prisma schema valid. No migration applied. |
+| `npm.cmd run test:services` (outside sandbox) | PASS on final retry: read-only PostgreSQL tables/indexes/owner-scoped empty analytics; real Redis auth 5/12 and gateway 5/20, independent keys/expiry/reset. Initial PostgreSQL failure was followed by successful diagnostic and full retry. Existing pg TLS alias warning remains in local configuration; launcher requires explicit `sslmode=verify-full` for hosting. |
+| `npm.cmd exec -- tsx .tmp/phase10-db-check.ts` (outside sandbox) | PASS: read-only connection and existing table queries; only sanitized outcomes/error code allowed. No connection string printed. |
+| `node .tmp/phase10-web-smoke.mjs` | PASS: private production Next with 128 MiB heap cap; controlled login, signup redirect, absent API/probe rewrites, framing header and landing links. Temporary child stopped. No browser/HTTPS or combined RSS claim. |
+| Node imports of compiled deployment ingress/supervisor/config/admission | PASS: native ESM imports without starting public listeners. |
+| `git diff --check` and Node local Markdown link validation | PASS; normal Git LF/CRLF notices only. Working changes remain uncommitted. |
+
+New regressions cover raw query/chunked request transport, direct API/UI selection, Origin/custom header/cookie preservation, forwarding-header removal, strict HTTP framing/path/upgrade policy, probe restrictions, ingress/API concurrency and disconnect cancellation, real child exit/sibling cleanup, Render origin/TLS/registration/port validation, pre-auth fail-closed/no-lookup/no-telemetry behavior, route UUID canonicalization/shared budgets, real gateway response/deadline policy through ingress, protected status and production KDF concurrency. `.tmp` diagnostics are ignored local verification artifacts, not deployment dependencies.
+
+- [x] Phase 10 implementation, documentation and available local verification.
+- [ ] Rerun four isolated SQL cases with explicit test-only credentials; never substitute development data.
+- [ ] Hosted Node clean install, HTTPS/browser/signal/private-port acceptance, least-privilege role/backup checks and measured 512 MB headroom. No public deployment performed.
+
+Initial verification encountered slow KDF execution: existing scrypt tests hit their 15-second runner timeout, and unfinished KDF work contaminated subsequent concurrency checks even with one worker/outside the sandbox. Multi-KDF test harness timeouts are now 60 seconds with the same real cryptographic work/assertions; application HTTP deadlines and KDF parameters are unchanged. Sandbox service checks also failed before connection with Windows `uv_os_get_passwd ENOMEM`; outside-sandbox retries passed Neon and Upstash. An intermediate API build read files during editing; a control-character regex lint finding was fixed. Final checks use one test worker and avoid concurrent builds.
+
 ## Phase 8 final review evidence
 
 Current scope: final engineering/security review only, 2026-11-17. This record supersedes the old phase assignments/checklists below. Started the resumed review from **447aa15**, branch main, clean working tree. The user had committed the prior hardening and their corrected Redis transport test; those changes were reviewed and preserved. No automatic commit or public deployment was performed in this continuation.

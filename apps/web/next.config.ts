@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 import { config } from "dotenv";
 
-config({ path: new URL("../../.env", import.meta.url), quiet: true });
+if (process.env.NODE_ENV !== "production") config({ path: new URL("../../.env", import.meta.url), quiet: true });
 const port = Number(process.env.API_PORT ?? 4000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid API_PORT.");
 const backend = `http://127.0.0.1:${port}`;
@@ -19,6 +19,7 @@ const nextConfig: NextConfig = {
     ] }];
   },
   async rewrites() {
+    if (process.env.NODE_ENV === "production") return [];
     return [
       { source: "/api/:path*", destination: `${backend}/api/:path*` },
       { source: "/healthz/:path*", destination: `${backend}/healthz/:path*` },

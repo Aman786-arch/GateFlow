@@ -1,5 +1,15 @@
 # GateFlow — Architecture
 
+## Phase 10 — single-service Render preparation
+
+This section supersedes earlier deployment prerequisites and stop instructions. Implemented topology: Render TLS → public Node ingress (`0.0.0.0:PORT`) → loopback Express API/gateway, loopback Next UI, loopback controlled sample. Production Next has no API/probe rewrites. The launcher validates production HTTPS origin, distinct ports, disabled registration and verified Neon/Upstash TLS, starts direct Node children with explicit environment allowlists/heap caps, waits for bounded private readiness, supervises unexpected exits and drains/kills on shutdown. No cloud deployment is performed.
+
+Ingress preserves raw path/query, Origin, auth and management headers, cookies and streaming backpressure to Express, strips hop-by-hop/spoofed forwarding headers, rejects ambiguous targets/upgrades/CONNECT/TRACE/Expect, and exposes only minimal liveness. Express never trusts forwarded identity; visitors and SSR share existing socket-IP auth/management allowances. Production status requires authentication. Limits: 64 ingress sockets, 16 active requests/4 gateway streams, 8 active API requests, one production scrypt job at unchanged KDF parameters. Existing stream/deadline/destination/security policies remain.
+
+Atomic existing Redis INCR/expiry guards enforce deployment-wide 120 gateway attempts/minute and 2,000/day before lookup, then 60 attempts/minute and 1,000/day per valid route UUID before lookup; denials count in first-attempt-anchored windows. Global budgets bound random route counter allocation. These ceilings are shared across keys; the separate existing Redis-clock per-key quota is unchanged. Pre-lookup rejections are excluded from analytics; no schema migration. Redis errors fail closed. Budget exhaustion is a controlled availability loss, not DDoS protection.
+
+See [RENDER.md](RENDER.md) for exact configuration, resource estimates, migrations, release gates and rollback. 512 MB runtime viability, patched hosted Node 22.23.5, actual Render HTTPS/signal/cold-start and load behavior remain unverified until hosting. Earlier verification records are historical.
+
 ## Phase 8 — reviewed local architecture (2026-11-17)
 
 This section and README's Phase 8 deployment prerequisites supersede historical plans below. Authentication, owned route/key management, loopback sample forwarding, per-key Redis quotas and owner-scoped analytics are implemented. The user verified their live journeys. No public deployment, additional domain, external upstream support, automatic retention, general request-log browser or browser tester is implemented by this review.

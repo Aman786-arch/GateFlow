@@ -1,5 +1,9 @@
 # GateFlow — Database and Redis design
 
+## Phase 10 — deployment budgets (supersedes older ingress omissions)
+
+No PostgreSQL schema change. Existing atomic INCR/expiry guard also uses `gf:deployment:v1:<scope>:<SHA256(identifier)>`: global gateway scopes `gateway-minute` (120/60,000 ms) and `gateway-day` (2,000/86,400,000 ms), identifier `all`; route scopes `route-minute` (60/60,000 ms) and `route-day` (1,000/86,400,000 ms), identifier validated route UUID. Counters include denied attempts, expire from first attempt, and fail closed on timeout/malformed results. Shared global guards run before allocating route counters or querying PostgreSQL. Scope is separate from unchanged per-key fixed UTC windows and auth counters. Global/route checks consume attempt budget without a refund if later checks fail. Pre-lookup rejections have no owner context and are excluded from RequestEvent; analytics null/zero populations otherwise remain unchanged. See [RENDER.md](RENDER.md) for traffic/storage budgets, least-privilege roles and migration procedures.
+
 ## Phase 7 — gateway analytics (current; supersedes older phase scopes)
 
 The user manually verified Phase 6 five successes, HTTP 429, and quota reset. This phase adds RequestEvent metadata and an owner-scoped Overview dashboard; prior traffic is not backfilled. Analytics covers requests with a safely parsed gateway path whose route lookup succeeds, including known-route credential failures, disabled/archived-route rejections, authenticated rate-limit denials, and interrupted responses. Malformed paths/credential queries rejected before lookup, unknown routes, route-lookup database failures, and disconnects before owner resolution are excluded. Management and infrastructure probes never count. These are recorded-request metrics, not a complete attempt ledger.

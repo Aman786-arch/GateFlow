@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { credentialsSchema } from "@gateflow/contracts";
 import { createApp } from "../src/app.js";
 import { createLogger } from "../src/lib/logger.js";
@@ -18,7 +18,7 @@ const allow: AbuseGuard = async () => 0;
 const up = async () => {};
 
 // Per-test in-memory persistence boundary: never connects to Neon or Upstash.
-function fixture(options: { guard?: AbuseGuard; production?: boolean; registrationEnabled?: boolean; capture?: boolean } = {}) {
+function fixture(options: { guard?: AbuseGuard; production?: boolean; registrationEnabled?: boolean; capture?: boolean; publicStatus?: boolean } = {}) {
   const users: AuthUser[] = [];
   const sessions: AuthSession[] = [];
   const store: AuthStore = {
@@ -38,7 +38,7 @@ function fixture(options: { guard?: AbuseGuard; production?: boolean; registrati
   };
   let logs = "";
   const sink = new Writable({ write(chunk, _encoding, done) { logs += String(chunk); done(); } });
-  const app = createApp({ logger: options.capture ? createLogger("info", sink) : logger, probes: { postgres: up, redis: up }, auth: {
+  const app = createApp({ logger: options.capture ? createLogger("info", sink) : logger, publicStatus: options.publicStatus, probes: { postgres: up, redis: up }, auth: {
     store, guard: options.guard ?? allow, origin, production: options.production ?? false, registrationEnabled: options.registrationEnabled ?? true,
   } });
   const post = (path: string, body: object = {}) => request(app).post(`/api/v1/auth/${path}`).set("Origin", origin).set("X-GateFlow-Request", "1").send(body);
@@ -55,7 +55,16 @@ function cookieHeader(response: { headers: Record<string, unknown> }) {
 const cookieOf = (response: { headers: Record<string, unknown> }) => cookieHeader(response).split(";")[0]!;
 
 // These tests perform the real memory-hard KDF; leave time for a busy Windows host.
-describe("authentication HTTP lifecycle", { timeout: 15000 }, () => {
+// These tests perform multiple real 128 MiB scrypt derivations. Allow slow CPU
+// runners to finish; this does not change application deadlines or KDF cost.
+const passwordTestTimeout = 60000;
+describe("authentication HTTP lifecycle", { timeout: passwordTestTimeout }, () => {
+  it("requires a session before returning protected deployment dependency status", async () => {
+    const f = fixture({ publicStatus: false });
+    expect((await request(f.app).get("/api/v1/status")).status).toBe(401);
+    await f.register(); const cookie = cookieOf(await f.login());
+    expect((await request(f.app).get("/api/v1/status").set("Cookie", cookie)).status).toBe(200);
+  });
   it("normalizes registration, stores a salted hash, rejects duplicates, and projects safe fields", async () => {
     const f = fixture();
     const response = await f.register(" Alice@Example.Test ");
@@ -111,7 +120,7 @@ describe("authentication HTTP lifecycle", { timeout: 15000 }, () => {
     expect((await f.post("logout", { userId: bobSession.userId }).set("Cookie", alice)).status).toBe(204);
     expect((await request(f.app).get("/api/v1/auth/me").set("Cookie", bob)).status).toBe(200);
     expect((await request(f.app).get("/api/v1/auth/me").set("Cookie", alice)).status).toBe(401);
-  }, 15000);
+  }, passwordTestTimeout);
 
   it("rotates the browser session and revokes its previous token when logging in again", async () => {
     const f = fixture(); await f.register(); const first = cookieOf(await f.login());
@@ -200,6 +209,14 @@ describe("authentication HTTP lifecycle", { timeout: 15000 }, () => {
 });
 
 describe("password and guard boundaries", () => {
+  it("permits one unchanged-cost production password job and refuses concurrent work without queuing", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const results = await Promise.allSettled([hashPassword(password), hashPassword(password)]);
+      expect(results[0].status).toBe("fulfilled"); expect(results[1].status).toBe("rejected");
+      if (results[1].status === "rejected") expect(results[1].reason).toMatchObject({ status: 503, code: "AUTH_BUSY" });
+    } finally { vi.unstubAllEnvs(); }
+  }, passwordTestTimeout);
   it("uses random salts, verifies accurately, and bounds concurrent expensive work", async () => {
     const start = performance.now();
     const results = await Promise.allSettled([hashPassword(password), hashPassword(password), hashPassword(password)]);
@@ -210,7 +227,7 @@ describe("password and guard boundaries", () => {
     expect(await verifyPassword("different password", hashes[0])).toBe(false);
     expect(await verifyPassword(password, "broken hash")).toBe(false);
     console.info(`scrypt boundary test: ${Math.round(performance.now() - start)}ms for two concurrent hashes and three sequential verifications.`);
-  }, 15000);
+  }, passwordTestTimeout);
   it("preserves spaces and rejects malformed credentials", () => {
     expect(credentialsSchema.parse({ email: " A@example.test ", password: "  long password  " }).password).toBe("  long password  ");
   });

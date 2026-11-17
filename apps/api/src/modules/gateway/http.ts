@@ -10,7 +10,7 @@ import type { GatewayLimiter } from "./limiter.js";
 import type { GatewayEvent, Recorder } from "../analytics/recorder.js";
 
 export type GatewayTarget = { id: string; baseUrl: string; allowedAddress: string; methods: readonly string[]; allowsPath(path: string): boolean };
-export type GatewayOptions = { store: GatewayStore; catalog: readonly GatewayTarget[]; limiter: GatewayLimiter; recorder?: Recorder };
+export type GatewayOptions = { store: GatewayStore; catalog: readonly GatewayTarget[]; limiter: GatewayLimiter; recorder?: Recorder; routeBudget?: (routeId: string) => Promise<number> };
 const mediaAllowed = (value: string) => /^(application\/(json|[a-z0-9!#$&^_.+-]+\+json)|text\/plain)(\s*;|$)/i.test(value);
 const blockedNames = (value: string | undefined) => new Set((value ?? "").toLowerCase().split(",").map((part) => part.trim()));
 function bound(bytes: number, status: number) {
@@ -74,7 +74,12 @@ export function gateway(options: GatewayOptions): RequestHandler {
       // Never transport likely credentials through the query string.
       for (const name of new URLSearchParams(query).keys()) if (/^(api[-_]?key|x-api-key|authorization|token|access_token)$/i.test(name)) throw new AppError(400, "CREDENTIAL_QUERY", "Send credentials only in X-API-Key.");
       let route;
-      try { route = await options.store.route(match[1]!); }
+      if (options.routeBudget) {
+        const retry = await options.routeBudget(match[1]!.toLowerCase());
+        if (finished) return;
+        if (retry) { res.setHeader("Retry-After", retry); throw new AppError(429, "ROUTE_BUDGET", "Route traffic budget exhausted."); }
+      }
+      try { route = await options.store.route(match[1]!.toLowerCase()); }
       catch { throw new AppError(503, "ADMISSION_UNAVAILABLE", "Gateway authentication is temporarily unavailable."); }
       if (finished) return;
       if (route) context = { ownerId: route.ownerId, routeId: route.id };

@@ -10,6 +10,7 @@ import type { GatewayTarget } from "../src/modules/gateway/http.js";
 import type { GatewayLimiter } from "../src/modules/gateway/limiter.js";
 import { AppError } from "../src/lib/errors.js";
 import { createRecorder, type GatewayEvent, type Recorder } from "../src/modules/analytics/recorder.js";
+import { createIngress } from "../src/deployment/ingress.js";
 
 let upstream: Server;
 let port: number;
@@ -35,7 +36,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { upstream.closeAllConnections(); await new Promise<void>((resolve) => upstream.close(() => resolve())); });
 
-function fixture(path = "/echo", limiter: GatewayLimiter = async () => ({ allowed: true, limit: 5, remaining: 4, reset: 60 }), recorder?: Recorder) {
+function fixture(path = "/echo", limiter: GatewayLimiter = async () => ({ allowed: true, limit: 5, remaining: 4, reset: 60 }), recorder?: Recorder, routeBudget?: (id: string) => Promise<number>) {
   const raw = `gf_live_${randomBytes(32).toString("hex")}`;
   const route: GatewayRoute = { id: randomUUID(), ownerId: randomUUID(), path, upstreamServiceId: "sample-catalog", methods: ["GET", "POST", "HEAD"], timeoutMs: 1000, rateLimitPerMinute: 5, enabled: true, archivedAt: null };
   const key: GatewayKey = { routeId: route.id, ownerId: route.ownerId, expiresAt: new Date(Date.now() + 60000), revokedAt: null };
@@ -43,7 +44,7 @@ function fixture(path = "/echo", limiter: GatewayLimiter = async () => ({ allowe
   const target: GatewayTarget = { id: "sample-catalog", baseUrl: `http://127.0.0.1:${port}`, allowedAddress: "127.0.0.1", methods: ["GET", "POST", "HEAD"], allowsPath: (value) => ["/echo", "/echo/child", "/error", "/slow", "/redirect", "/html", "/large", "/chunked-large"].includes(value) };
   let logs = "";
   const sink = new Writable({ write(chunk, _encoding, done) { logs += String(chunk); done(); } });
-  const app = createApp({ logger: createLogger("info", sink), probes: { postgres: async () => {}, redis: async () => {} }, gateway: { recorder, limiter, store, catalog: [target] } });
+  const app = createApp({ logger: createLogger("info", sink), probes: { postgres: async () => {}, redis: async () => {} }, gateway: { routeBudget, recorder, limiter, store, catalog: [target] } });
   return { app, route, key, raw, store, target, logs: () => logs, get: (suffix = "") => request(app).get(`/gateway/${route.id}${suffix}`).set("X-API-Key", raw) };
 }
 async function chunked(body: string) {
@@ -60,6 +61,38 @@ async function chunked(body: string) {
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 }
 describe("real socket gateway", () => {
+  it("preserves real gateway response policy and deadlines through deployment ingress", async () => {
+    const f = fixture();
+    const api = f.app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => api.once("listening", resolve));
+    const address = api.address(); if (!address || typeof address === "string") throw new Error("No port");
+    const ingress = createIngress({ origin: "https://demo.onrender.com", apiPort: address.port, webPort: address.port });
+    await new Promise<void>((resolve) => ingress.listen(0, "127.0.0.1", resolve));
+    const edge = ingress.address(); if (!edge || typeof edge === "string") throw new Error("No port");
+    const get = () => request(`http://127.0.0.1:${edge.port}`).get(`/gateway/${f.route.id}`).set("X-API-Key", f.raw).set("Cookie", "SENTINEL").set("Authorization", "SENTINEL");
+    try {
+      const success = await get(); expect(success.status).toBe(200);
+      expect(success.body.headers["x-api-key"]).toBeUndefined(); expect(success.body.headers.cookie).toBeUndefined();
+      expect(success.headers["set-cookie"]).toBeUndefined(); expect(success.headers["cache-control"]).toBe("no-store");
+      for (const path of ["/redirect", "/html", "/large"]) { f.route.path = path; expect((await get()).status).toBe(502); }
+      f.route.path = "/slow"; f.route.timeoutMs = 40; expect((await get()).status).toBe(504);
+    } finally {
+      ingress.closeAllConnections(); api.closeAllConnections();
+      await Promise.all([new Promise<void>((resolve) => ingress.close(() => resolve())), new Promise<void>((resolve) => api.close(() => resolve()))]);
+    }
+  });
+  it("enforces a route-wide attempt budget before DB lookup or key quota and fails closed", async () => {
+    const budget = vi.fn(async () => 20);
+    const f = fixture("/echo", undefined, undefined, budget);
+    const route = vi.spyOn(f.store, "route");
+    const denied = await f.get();
+    expect(denied.status).toBe(429); expect(denied.headers["retry-after"]).toBe("20");
+    expect(budget).toHaveBeenCalledWith(f.route.id); expect(route).not.toHaveBeenCalled();
+    await request(f.app).get(`/gateway/${f.route.id.toUpperCase()}`);
+    expect(budget).toHaveBeenLastCalledWith(f.route.id);
+    budget.mockRejectedValueOnce(new AppError(503, "RATE_LIMIT_UNAVAILABLE", "Unavailable."));
+    expect((await f.get()).status).toBe(503); expect(route).not.toHaveBeenCalled();
+  });
   it("keeps the total deadline monotonic when the wall clock moves backwards during admission", async () => {
     const f = fixture("/slow"); f.route.timeoutMs = 40;
     const route = f.store.route;
