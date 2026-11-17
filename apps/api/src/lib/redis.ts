@@ -13,9 +13,16 @@ export function createRedis(url: string, logger: Logger) {
     // keep healthy idle sockets alive; a silent socket is destroyed/reconnected.
     // node-redis waits for each heartbeat reply before scheduling the next.
     pingInterval: 15000,
-    socket: { connectTimeout: 1500, socketTimeout: 30000, reconnectStrategy: (attempt) => Math.min(500 * (attempt + 1), 5000) },
+    socket: { connectTimeout: 10000, socketTimeout: 30000, reconnectStrategy: (attempt) => Math.min(500 * (attempt + 1), 5000) },
   });
-  client.on("error", () => logger.warn({ event: "redis_unavailable" }));
+  client.on("error", (err) => {
+    const message = err instanceof Error ? err.message : String(err);
+
+    logger.warn({
+      event: "redis_unavailable",
+      reason: message.replace(/rediss?:\/\/\S+/gi, "[REDACTED_URL]"),
+    });
+  });
   client.on("ready", () => logger.info({ event: "redis_connected" }));
   return client;
 }
