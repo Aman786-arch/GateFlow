@@ -19,7 +19,6 @@ export function createIngress(options: { origin: string; apiPort: number; webPor
     if (options.ready && !options.ready()) { reject(503); return; }
     if (raw === "/healthz/live" && ["GET", "HEAD"].includes(req.method ?? "")) { res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end('{"status":"alive"}'); return; }
     if (/^\/healthz(?:[/?]|$)/i.test(raw)) { reject(404); return; }
-    if (/^\/register\/?(?:\?|$)/i.test(raw)) { reject(403); return; }
     const isGateway = /^\/gateway(?:[/?]|$)/i.test(raw);
     const isApi = /^\/api(?:[/?]|$)/i.test(raw);
     if (active >= (options.maxActive ?? 16) || (isGateway && gateways >= 4)) { reject(503); return; }
